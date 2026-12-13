@@ -41,6 +41,16 @@ npm run dev      # 终端 2：Vite，默认 5173
 
 打开 `http://127.0.0.1:5173`，注册两个账号（例如 `aim_web_a`、`aim_web_b`），即可互发消息。
 
+如果不想改 `.env`，也可以直接在登录页点击“连接设置”，填写 Gateway、HTTP API 和 Token Broker 地址。地址只保存在当前浏览器，刷新后仍然有效；点击“填入本机地址”可快速填入：
+
+| 字段 | 本机示例 |
+|---|---|
+| Gateway WebSocket | `ws://localhost:10001` |
+| HTTP API | `http://localhost:10002` |
+| Token Broker | `http://localhost:3001` |
+
+HTTPS 页面通常不能连接 `ws://`，需要改用 `wss://` 反向代理，或在本地 `http://localhost:5173` 调试。
+
 ## 在线预览与自动部署
 
 - GitHub Pages：<https://www.alsoapp.com/aim-web-demo/>（备用：<https://liaozhimingandy.github.io/aim-web-demo/>）
@@ -48,20 +58,21 @@ npm run dev      # 终端 2：Vite，默认 5173
 
 `main` 分支每次推送会自动执行 `npm ci`、Oxlint 和生产构建，构建成功后发布到 GitHub Pages；`develop` 和 PR 只做 lint/build 校验。
 
-Pages 是静态站点，默认没有后端可连。若要在线登录，在仓库 `Settings > Secrets and variables > Actions > Variables` 中配置：
+Pages 是静态站点，默认没有后端可连。若要在线登录，可以在登录页“连接设置”中直接填写可公网访问的 Broker / Gateway / API 地址；也可以在仓库 `Settings > Secrets and variables > Actions > Variables` 中配置构建时默认值：
 
 | Repository Variable | 示例 |
 |---|---|
 | `AIM_BROKER_URL` | `https://broker.example.com` |
 | `AIM_GATEWAY_URL` | `wss://gateway.example.com` |
 
-不配置时只能查看页面和布局，登录请求会失败。
+运行时在“连接设置”里保存的地址优先级更高。不配置时只能查看页面和布局，登录请求会失败。
 
 ## 环境变量
 
 | 变量 | 说明 | 默认值 |
 |---|---|---|
 | `VITE_AIM_GATEWAY_URL` | WebSocket Gateway 地址 | `ws://127.0.0.1:10001` |
+| `VITE_AIM_API_URL` | HTTP API 地址 | `/api` |
 | `VITE_AIM_BROKER_URL` | Token Broker 路径 | `/broker` |
 | `VITE_AIM_ENV` | 运行环境，`production` 时默认关闭 DevTools | `development` |
 | `VITE_AIM_ENABLE_DEVTOOLS` | 是否强制开启 DevTools | `false` |

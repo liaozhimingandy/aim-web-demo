@@ -7,7 +7,6 @@ import { Download, PlayArrow, Refresh, WifiOff } from '@mui/icons-material';
 import { aimClient } from '../../services/aim-client/AIMClient';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
-import { BROKER_URL } from '../../config';
 
 interface RecordItem { name: string; passed: number; failed: number; at: string; detail?: string; durationMs?: number }
 
@@ -29,7 +28,7 @@ export function DevToolsPage() {
   const testHealth = async () => {
     setHealth('检查中...');
     try {
-      const res = await fetch(`${BROKER_URL}/api/health`);
+      const res = await fetch(`${aimClient.brokerURL}/api/health`);
       const json = await res.json();
       const ok = json?.data?.ok;
       setHealth(ok ? `Broker 正常 · API ${json.data.api}` : `异常: ${json.errMsg}`);
@@ -58,7 +57,7 @@ export function DevToolsPage() {
     catch (e) { setError(e instanceof Error ? e.message : '上传失败'); addRecord({ name: '媒体上传', passed: 0, failed: 1, at: new Date().toISOString(), detail: String(e) }); }
   };
   const exportJSON = () => download(`aim-devtools-${Date.now()}.json`, JSON.stringify(records, null, 2), 'application/json');
-  const exportMarkdown = () => download(`aim-devtools-${Date.now()}.md`, `# AIM Web 测试报告\n\n- 时间: ${new Date().toISOString()}\n- 用户: ${user?.userID}\n- 环境: ${aimClient.apiURL || 'same-origin'} / ${aimClient.gatewayURL}\n\n| 测试 | 成功 | 失败 | 耗时 | 时间 |\n|---|---|---|---|---|\n${records.map((r) => `| ${r.name} | ${r.passed} | ${r.failed} | ${r.durationMs ?? '-'} | ${r.at} |`).join('\n')}\n\n## 明细\n${records.map((r) => `### ${r.name}\n\n\`\`\`\n${r.detail || ''}\n\`\`\``).join('\n\n')}`, 'text/markdown');
+  const exportMarkdown = () => download(`aim-devtools-${Date.now()}.md`, `# AIM Web 测试报告\n\n- 时间: ${new Date().toISOString()}\n- 用户: ${user?.userID}\n- 环境: ${aimClient.apiURL || 'same-origin'} / ${aimClient.gatewayURL} / ${aimClient.brokerURL}\n\n| 测试 | 成功 | 失败 | 耗时 | 时间 |\n|---|---|---|---|---|\n${records.map((r) => `| ${r.name} | ${r.passed} | ${r.failed} | ${r.durationMs ?? '-'} | ${r.at} |`).join('\n')}\n\n## 明细\n${records.map((r) => `### ${r.name}\n\n\`\`\`\n${r.detail || ''}\n\`\`\``).join('\n\n')}`, 'text/markdown');
 
   return (
     <Box sx={{ maxWidth: 1100, mx: 'auto', p: { xs: 2, md: 3 } }}>
@@ -68,7 +67,7 @@ export function DevToolsPage() {
         <Paper elevation={0} sx={{ p: 2.5, border: '1px solid', borderColor: 'divider' }}>
           <Typography style={{ fontWeight: 650 }} sx={{ mb: 1.5 }}>连接诊断</Typography>
           <TableContainer><Table size="small"><TableBody>
-            <Row k="API 地址" v={aimClient.apiURL || '同源 /api'} /><Row k="Gateway" v={aimClient.gatewayURL} /><Row k="当前用户" v={user?.userID || '-'} />
+            <Row k="API 地址" v={aimClient.apiURL || '同源 /api'} /><Row k="Gateway" v={aimClient.gatewayURL} /><Row k="Token Broker" v={aimClient.brokerURL} /><Row k="当前用户" v={user?.userID || '-'} />
             <Row k="连接状态" v={connection} /><Row k="最近心跳" v={lastHeartbeatAt ? new Date(lastHeartbeatAt).toLocaleTimeString() : '等待中'} />
             <Row k="重连次数" v={String(aimClient.reconnectCount)} /><Row k="最后错误" v={lastError || '无'} /><Row k="客户端版本" v="aim-web 0.1.0 (TS Adapter)" />
           </TableBody></Table></TableContainer>

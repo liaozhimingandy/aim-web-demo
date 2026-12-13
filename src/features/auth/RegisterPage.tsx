@@ -3,6 +3,7 @@ import { Alert, Box, Button, CircularProgress, Paper, Stack, TextField, Typograp
 import { Link, useNavigate } from 'react-router-dom';
 import { aimClient } from '../../services/aim-client/AIMClient';
 import { useAuthStore } from '../../stores/auth';
+import { ConnectionSettings } from './ConnectionSettings';
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -18,20 +19,23 @@ export function RegisterPage() {
   };
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2, bgcolor: 'background.default' }}>
-      <Paper elevation={0} sx={{ width: 440, maxWidth: '100%', p: 4, border: '1px solid', borderColor: 'divider' }}>
-        <Typography variant="h5" style={{ fontWeight: 700 }}>创建 AIM 账号</Typography>
-        <Typography color="text.secondary" sx={{ mt: 0.5, mb: 3 }}>注册后自动登录并建立 Gateway 连接</Typography>
-        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-        <Box component="form" onSubmit={submit}>
-          <Stack spacing={2}>
-            <TextField label="用户 ID" value={form.userID} onChange={(e) => setForm({ ...form, userID: e.target.value })} required />
-            <TextField label="昵称" value={form.nickname} onChange={(e) => setForm({ ...form, nickname: e.target.value })} required />
-            <TextField label="头像 URL（可选）" value={form.faceURL} onChange={(e) => setForm({ ...form, faceURL: e.target.value })} />
-            <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? <CircularProgress size={22} color="inherit" /> : '注册并登录'}</Button>
-          </Stack>
-        </Box>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>已有账号？<Link to="/login">返回登录</Link></Typography>
-      </Paper>
+      <Stack spacing={1.5} sx={{ width: 440, maxWidth: '100%' }}>
+        <Paper elevation={0} sx={{ width: '100%', p: 4, border: '1px solid', borderColor: 'divider' }}>
+          <Typography variant="h5" style={{ fontWeight: 700 }}>创建 AIM 账号</Typography>
+          <Typography color="text.secondary" sx={{ mt: 0.5, mb: 3 }}>注册后自动登录并建立 Gateway 连接</Typography>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <Box component="form" onSubmit={submit}>
+            <Stack spacing={2}>
+              <TextField label="用户 ID" value={form.userID} onChange={(e) => setForm({ ...form, userID: e.target.value })} required />
+              <TextField label="昵称" value={form.nickname} onChange={(e) => setForm({ ...form, nickname: e.target.value })} required />
+              <TextField label="头像 URL（可选）" value={form.faceURL} onChange={(e) => setForm({ ...form, faceURL: e.target.value })} />
+              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? <CircularProgress size={22} color="inherit" /> : '注册并登录'}</Button>
+            </Stack>
+          </Box>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>已有账号？<Link to="/login">返回登录</Link></Typography>
+        </Paper>
+        <ConnectionSettings />
+      </Stack>
     </Box>
   );
 }

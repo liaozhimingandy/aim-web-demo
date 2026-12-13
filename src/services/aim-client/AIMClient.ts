@@ -1,5 +1,6 @@
 import axios, { type AxiosInstance } from 'axios';
-import { API_URL, GATEWAY_URL, PLATFORM_ID, BROKER_URL } from '../../config';
+import { PLATFORM_ID } from '../../config';
+import { loadEndpoints, type AIMEndpoints } from './endpoints';
 import type {
   AIMClientOptions, AIMEventMap, AIMUser, ConnectionState, Conversation, Friend, FriendRequest,
   GroupInfo, GroupMember, MessageData, UploadResult,
@@ -41,7 +42,7 @@ const genOperationID = () => `aim-web-${Date.now()}-${Math.random().toString(36)
 const genClientMsgID = () => `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
 
 export class AIMClient {
-  private readonly options: AIMClientOptions;
+  private options: AIMClientOptions;
   private readonly http: AxiosInstance;
   private ws: WebSocket | null = null;
   private listeners = new Map<keyof AIMEventMap, Set<(payload: never) => void>>();
@@ -58,13 +59,29 @@ export class AIMClient {
   reconnectCount = 0;
 
   constructor(options?: Partial<AIMClientOptions>) {
+    const stored = loadEndpoints();
     this.options = {
-      apiURL: options?.apiURL ?? API_URL,
-      gatewayURL: options?.gatewayURL ?? GATEWAY_URL,
+      apiURL: options?.apiURL ?? stored.apiURL,
+      gatewayURL: options?.gatewayURL ?? stored.gatewayURL,
+      brokerURL: options?.brokerURL ?? stored.brokerURL,
       platformID: options?.platformID ?? PLATFORM_ID,
       operationID: options?.operationID,
     };
     this.http = axios.create({ baseURL: this.options.apiURL, timeout: 20000 });
+  }
+
+  setEndpoints(endpoints: AIMEndpoints): void {
+    this.options.apiURL = endpoints.apiURL;
+    this.options.gatewayURL = endpoints.gatewayURL;
+    this.options.brokerURL = endpoints.brokerURL;
+    this.http.defaults.baseURL = endpoints.apiURL;
+    if (this.ws || this.state === 'connected' || this.state === 'connecting' || this.state === 'reconnecting') {
+      this.manualClose = true;
+      this.stopHeartbeat();
+      this.ws?.close();
+      this.ws = null;
+      this.setState('disconnected');
+    }
   }
 
   async initialize(): Promise<void> {
@@ -126,7 +143,7 @@ export class AIMClient {
 
   async login(userID: string, nickname?: string): Promise<AIMUser> {
     const resp = await axios.post<ApiResponse<{ token: string; user: AIMUser; isNew: boolean }>>(
-      `${BROKER_URL}/api/login`, { userID, nickname },
+      `${this.options.brokerURL}/api/login`, { userID, nickname },
     );
     if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '登录失败', resp.data.errCode);
     this.token = resp.data.data.token;
@@ -138,7 +155,7 @@ export class AIMClient {
 
   async register(userID: string, nickname: string, faceURL = ''): Promise<AIMUser> {
     const resp = await axios.post<ApiResponse<{ token: string; user: AIMUser }>>(
-      `${BROKER_URL}/api/register`, { userID, nickname, faceURL },
+      `${this.options.brokerURL}/api/register`, { userID, nickname, faceURL },
     );
     if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '注册失败', resp.data.errCode);
     this.token = resp.data.data.token;
@@ -177,6 +194,7 @@ export class AIMClient {
   get tokenValue(): string { return this.token; }
   get gatewayURL(): string { return this.options.gatewayURL; }
   get apiURL(): string { return this.options.apiURL; }
+  get brokerURL(): string { return this.options.brokerURL; }
 
   subscribeEvents<K extends keyof AIMEventMap>(event: K, listener: Listener<K>): () => void {
     if (!this.listeners.has(event)) this.listeners.set(event, new Set());

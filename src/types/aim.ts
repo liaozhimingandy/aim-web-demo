@@ -101,6 +101,7 @@ export interface AIMEventMap {
 export interface AIMClientOptions {
   apiURL: string;
   gatewayURL: string;
+  brokerURL: string;
   platformID?: number;
   operationID?: string;
 }
