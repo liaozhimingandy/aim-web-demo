@@ -43,38 +43,41 @@ export function ConnectionSettings() {
         <DialogTitle>连接设置</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            地址只保存在当前浏览器，不会上传。修改后立即生效，用于连接本机或自建的 AIM 服务。
+            地址只保存在当前浏览器，修改后立即生效。
           </Typography>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap' }}>
+            <Button size="small" variant="outlined" onClick={() => setValues(LOCAL_ENDPOINTS)}>填入本机地址</Button>
+            <Button size="small" onClick={() => setValues(DEFAULT_ENDPOINTS)}>恢复默认</Button>
+          </Stack>
           <Stack spacing={2}>
             <TextField
               label="Gateway WebSocket"
               value={values.gatewayURL}
               onChange={(e) => update('gatewayURL', e.target.value)}
               placeholder="ws://localhost:10001"
-              helperText="WebSocket 地址，例如 ws://localhost:10001；HTTPS 页面通常需要使用 wss://"
+              helperText="WebSocket 地址；HTTPS 页面需使用 wss://"
               fullWidth
+              size="small"
             />
             <TextField
               label="HTTP API"
               value={values.apiURL}
               onChange={(e) => update('apiURL', e.target.value)}
               placeholder="http://localhost:10002"
-              helperText="消息、好友、群组等 REST 接口地址"
+              helperText="消息、好友、群组等 REST 接口"
               fullWidth
+              size="small"
             />
             <TextField
               label="Token Broker"
               value={values.brokerURL}
               onChange={(e) => update('brokerURL', e.target.value)}
               placeholder="http://localhost:3001"
-              helperText="登录和注册签发 token 的地址，默认同源 /broker"
+              helperText="登录/注册签发 token 地址，默认同源 /broker"
               fullWidth
+              size="small"
             />
-          </Stack>
-          <Stack direction="row" spacing={1} sx={{ mt: 2, flexWrap: 'wrap' }}>
-            <Button size="small" onClick={() => setValues(LOCAL_ENDPOINTS)}>填入本机地址</Button>
-            <Button size="small" onClick={() => setValues(DEFAULT_ENDPOINTS)}>恢复默认</Button>
           </Stack>
         </DialogContent>
         <DialogActions>
