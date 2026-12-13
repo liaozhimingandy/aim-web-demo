@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: aim-web-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   build:

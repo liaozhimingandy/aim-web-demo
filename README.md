@@ -43,7 +43,7 @@ npm run dev      # 终端 2：Vite，默认 5173
 
 ## 在线预览与自动部署
 
-- GitHub Pages：<https://liaozhimingandy.github.io/aim-web-demo/>
+- GitHub Pages：<https://www.alsoapp.com/aim-web-demo/>（备用：<https://liaozhimingandy.github.io/aim-web-demo/>）
 - 工作流：`.github/workflows/ci.yml`
 
 `main` 分支每次推送会自动执行 `npm ci`、Oxlint 和生产构建，构建成功后发布到 GitHub Pages；`develop` 和 PR 只做 lint/build 校验。
