@@ -1,0 +1,16 @@
+import { chromium } from '@playwright/test';
+const browser=await chromium.launch({headless:true,executablePath:'/usr/local/bin/chromium',args:['--no-sandbox']});
+const page=await browser.newPage({viewport:{width:1440,height:900}});
+page.on('console',m=>{if(m.type()==='error')console.log('CONSOLE_ERROR',m.text())});
+await page.goto('http://127.0.0.1:5173/login',{waitUntil:'networkidle'});
+await page.screenshot({path:'reports/screenshots/01-login.png'});
+await page.getByLabel('用户 ID').fill('u1');
+await page.getByRole('button',{name:'登录'}).click();
+await page.waitForURL('**/app/conversations',{timeout:15000}); await page.waitForTimeout(3000);
+await page.getByText('User Two').first().click(); await page.waitForTimeout(2000);
+await page.getByPlaceholder(/发送消息给/).fill('AIM Web Client 已连接成功'); await page.getByRole('button',{name:'发送', exact:true}).click(); await page.waitForTimeout(1200);
+await page.screenshot({path:'reports/screenshots/02-chat.png'});
+await page.goto('http://127.0.0.1:5173/app/contacts',{waitUntil:'networkidle'}); await page.waitForTimeout(2500); await page.screenshot({path:'reports/screenshots/03-contacts.png'});
+await page.goto('http://127.0.0.1:5173/app/groups',{waitUntil:'networkidle'}); await page.waitForTimeout(2000); await page.screenshot({path:'reports/screenshots/04-groups.png'});
+await page.goto('http://127.0.0.1:5173/dev-tools',{waitUntil:'networkidle'}); await page.waitForTimeout(2000); await page.screenshot({path:'reports/screenshots/05-devtools.png'});
+await browser.close();

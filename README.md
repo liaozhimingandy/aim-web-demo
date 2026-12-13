@@ -1,0 +1,82 @@
+# AIM Web Demo
+
+AIM IM 的 Web 联调示例客户端，用来快速验证 Server、Go SDK 协议链路和弱网交互。项目基于 React 19 + TypeScript + Vite，包含登录、单聊、会话列表、联系人、群组、个人设置和 DevTools 调试台。
+
+> 这是联调 Demo，不是生产客户端。默认连接本地 AIM Server，请勿把真实密钥提交到仓库。
+
+## 功能
+
+- 账号登录、注册，Token 由本地 Broker 向 AIM Server 申请
+- WebSocket Gateway 长连接，支持消息收发、会话列表和未读数
+- 单聊、群聊、联系人、群组管理
+- `/dev-tools` 调试台：查看连接状态、请求日志、原始事件和协议数据
+- 响应式布局，支持桌面和移动端浏览器
+- 弱网、断线重连和消息时序问题的可视化排查
+
+## 架构
+
+```text
+Browser (Vite/React)
+  ├─ /api    -> Token Broker (127.0.0.1:3001) -> AIM API (127.0.0.1:10002)
+  ├─ /broker -> Token Broker
+  └─ /gateway-> AIM WebSocket Gateway (127.0.0.1:10001)
+```
+
+浏览器不直接保存管理员密钥。`broker/server.mjs` 使用 `.env` 中的管理员账号换取用户 Token，再返回给前端。
+
+## 快速开始
+
+要求 Node.js 20+，本地已启动 AIM Server（API `10002`、Gateway `10001`）。
+
+```bash
+cp .env.example .env
+# 编辑 .env，至少填写 AIM_ADMIN_SECRET
+
+npm install
+npm run broker   # 终端 1：Token Broker，默认 3001
+npm run dev      # 终端 2：Vite，默认 5173
+```
+
+打开 `http://127.0.0.1:5173`，注册两个账号（例如 `aim_web_a`、`aim_web_b`），即可互发消息。
+
+## 环境变量
+
+| 变量 | 说明 | 默认值 |
+|---|---|---|
+| `VITE_AIM_GATEWAY_URL` | WebSocket Gateway 地址 | `ws://127.0.0.1:10001` |
+| `VITE_AIM_BROKER_URL` | Token Broker 路径 | `/broker` |
+| `VITE_AIM_ENV` | 运行环境，`production` 时默认关闭 DevTools | `development` |
+| `VITE_AIM_ENABLE_DEVTOOLS` | 是否强制开启 DevTools | `false` |
+| `AIM_BROKER_PORT` | Broker 监听端口 | `3001` |
+| `AIM_API_URL` | AIM API 地址 | `http://127.0.0.1:10002` |
+| `AIM_ADMIN_USER` | 管理员账号 | `imAdmin` |
+| `AIM_ADMIN_SECRET` | 管理员密钥，仅本地填写 | 空 |
+
+`.env` 已在 `.gitignore` 中排除，示例配置见 `.env.example`。
+
+## 常用命令
+
+```bash
+npm run dev      # 开发服务器
+npm run broker   # 启动 Token Broker
+npm run build    # TypeScript 检查 + 生产构建
+npm run preview  # 预览 dist
+npm run lint     # Oxlint
+```
+
+## 目录
+
+```text
+broker/                 Token Broker
+src/features/           登录、会话、聊天、联系人、群组、DevTools
+src/services/aim-client AIM HTTP/WebSocket 客户端与协议封装
+src/stores/             Zustand 状态
+reports/screenshots/    联调截图
+```
+
+## 截图
+
+![登录](reports/screenshots/01-login.png)
+![会话](reports/screenshots/02-chat.png)
+![联系人](reports/screenshots/03-contacts.png)
+![DevTools](reports/screenshots/05-devtools.png)

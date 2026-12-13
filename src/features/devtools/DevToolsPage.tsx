@@ -1,0 +1,107 @@
+import { useState } from 'react';
+import {
+  Alert, Box, Button, Chip, CircularProgress, Divider, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  TableContainer, TableRow, TextField, Typography,
+} from '@mui/material';
+import { Download, PlayArrow, Refresh, WifiOff } from '@mui/icons-material';
+import { aimClient } from '../../services/aim-client/AIMClient';
+import { useAuthStore } from '../../stores/auth';
+import { useRuntimeStore } from '../../stores/runtime';
+import { BROKER_URL } from '../../config';
+
+interface RecordItem { name: string; passed: number; failed: number; at: string; detail?: string; durationMs?: number }
+
+export function DevToolsPage() {
+  const user = useAuthStore((s) => s.user);
+  const { connection, lastHeartbeatAt, lastError } = useRuntimeStore();
+  const [target, setTarget] = useState('u2');
+  const [mode, setMode] = useState<'peer' | 'group'>('peer');
+  const [count, setCount] = useState(3);
+  const [interval, setIntervalMs] = useState(500);
+  const [textBase, setTextBase] = useState('devtools-test');
+  const [running, setRunning] = useState(false);
+  const [records, setRecords] = useState<RecordItem[]>([]);
+  const [error, setError] = useState('');
+  const [health, setHealth] = useState('');
+  const [media, setMedia] = useState('');
+
+  const addRecord = (r: RecordItem) => setRecords((prev) => [r, ...prev]);
+  const testHealth = async () => {
+    setHealth('检查中...');
+    try {
+      const res = await fetch(`${BROKER_URL}/api/health`);
+      const json = await res.json();
+      const ok = json?.data?.ok;
+      setHealth(ok ? `Broker 正常 · API ${json.data.api}` : `异常: ${json.errMsg}`);
+      addRecord({ name: 'Broker/API 健康检查', passed: ok ? 1 : 0, failed: ok ? 0 : 1, at: new Date().toISOString(), detail: JSON.stringify(json) });
+    } catch (e) { setHealth(e instanceof Error ? e.message : '失败'); }
+  };
+  const runMessageTest = async () => {
+    if (!user) return; setRunning(true); setError('');
+    const started = performance.now(); let passed = 0; let failed = 0; const details: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      try {
+        const r = await aimClient.sendMessage({ recvID: mode === 'peer' ? target : undefined, groupID: mode === 'group' ? target : undefined, text: `${textBase}-${Date.now()}-${i}` });
+        passed += 1; details.push(`${i + 1}: OK serverMsgID=${r.serverMsgID}`);
+      } catch (e) { failed += 1; details.push(`${i + 1}: FAIL ${e instanceof Error ? e.message : 'unknown'}`); }
+      if (i < count - 1) await new Promise((r) => setTimeout(r, interval));
+    }
+    addRecord({ name: `发送测试 ${mode === 'peer' ? '单聊' : '群聊'} → ${target}`, passed, failed, at: new Date().toISOString(), detail: details.join('\n'), durationMs: Math.round(performance.now() - started) });
+    setRunning(false);
+  };
+  const reconnect = async () => {
+    try { await aimClient.disconnect(); await new Promise((r) => setTimeout(r, 800)); await aimClient.connect(); addRecord({ name: '手动断开并重连', passed: 1, failed: 0, at: new Date().toISOString() }); }
+    catch (e) { setError(e instanceof Error ? e.message : '重连失败'); addRecord({ name: '手动断开并重连', passed: 0, failed: 1, at: new Date().toISOString(), detail: String(e) }); }
+  };
+  const uploadMedia = async (file: File) => {
+    try { const result = await aimClient.uploadFile(file); setMedia(`${result.name} · ${result.size} bytes · SHA256 ${result.sha256}`); addRecord({ name: '媒体上传', passed: 1, failed: 0, at: new Date().toISOString(), detail: result.url }); }
+    catch (e) { setError(e instanceof Error ? e.message : '上传失败'); addRecord({ name: '媒体上传', passed: 0, failed: 1, at: new Date().toISOString(), detail: String(e) }); }
+  };
+  const exportJSON = () => download(`aim-devtools-${Date.now()}.json`, JSON.stringify(records, null, 2), 'application/json');
+  const exportMarkdown = () => download(`aim-devtools-${Date.now()}.md`, `# AIM Web 测试报告\n\n- 时间: ${new Date().toISOString()}\n- 用户: ${user?.userID}\n- 环境: ${aimClient.apiURL || 'same-origin'} / ${aimClient.gatewayURL}\n\n| 测试 | 成功 | 失败 | 耗时 | 时间 |\n|---|---|---|---|---|\n${records.map((r) => `| ${r.name} | ${r.passed} | ${r.failed} | ${r.durationMs ?? '-'} | ${r.at} |`).join('\n')}\n\n## 明细\n${records.map((r) => `### ${r.name}\n\n\`\`\`\n${r.detail || ''}\n\`\`\``).join('\n\n')}`, 'text/markdown');
+
+  return (
+    <Box sx={{ maxWidth: 1100, mx: 'auto', p: { xs: 2, md: 3 } }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 2 }}><Typography variant="h5" style={{ fontWeight: 700 }} sx={{ flexGrow: 1 }}>AIM 测试控制台</Typography><Chip label="开发 / 测试环境" color="warning" size="small" /></Stack>
+      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2 }}>
+        <Paper elevation={0} sx={{ p: 2.5, border: '1px solid', borderColor: 'divider' }}>
+          <Typography style={{ fontWeight: 650 }} sx={{ mb: 1.5 }}>连接诊断</Typography>
+          <TableContainer><Table size="small"><TableBody>
+            <Row k="API 地址" v={aimClient.apiURL || '同源 /api'} /><Row k="Gateway" v={aimClient.gatewayURL} /><Row k="当前用户" v={user?.userID || '-'} />
+            <Row k="连接状态" v={connection} /><Row k="最近心跳" v={lastHeartbeatAt ? new Date(lastHeartbeatAt).toLocaleTimeString() : '等待中'} />
+            <Row k="重连次数" v={String(aimClient.reconnectCount)} /><Row k="最后错误" v={lastError || '无'} /><Row k="客户端版本" v="aim-web 0.1.0 (TS Adapter)" />
+          </TableBody></Table></TableContainer>
+          {health && <Alert severity={health.startsWith('Broker 正常') ? 'success' : 'warning'} sx={{ mt: 1.5 }}>{health}</Alert>}
+          <Stack direction="row" spacing={1} sx={{ mt: 2, flexWrap: 'wrap' }}><Button startIcon={<Refresh />} onClick={testHealth}>API 健康检查</Button><Button startIcon={<WifiOff />} onClick={reconnect}>断开并重连</Button></Stack>
+        </Paper>
+        <Paper elevation={0} sx={{ p: 2.5, border: '1px solid', borderColor: 'divider' }}>
+          <Typography style={{ fontWeight: 650 }} sx={{ mb: 1.5 }}>消息测试</Typography>
+          <Stack spacing={1.5}>
+            <Stack direction="row" spacing={1}><TextField select size="small" label="类型" value={mode} onChange={(e) => setMode(e.target.value as 'peer' | 'group')} sx={{ width: 120 }}><MenuItem value="peer">单聊</MenuItem><MenuItem value="group">群聊</MenuItem></TextField><TextField size="small" label={mode === 'peer' ? '接收用户 ID' : '群组 ID'} value={target} onChange={(e) => setTarget(e.target.value)} fullWidth /></Stack>
+            <Stack direction="row" spacing={1}><TextField size="small" type="number" label="条数" value={count} onChange={(e) => setCount(Math.max(1, Math.min(50, Number(e.target.value))))} sx={{ width: 110 }} /><TextField size="small" type="number" label="间隔 ms" value={interval} onChange={(e) => setIntervalMs(Math.max(0, Number(e.target.value)))} sx={{ width: 130 }} /><TextField size="small" label="内容前缀" value={textBase} onChange={(e) => setTextBase(e.target.value)} fullWidth /></Stack>
+            <Button variant="contained" startIcon={running ? <CircularProgress size={16} color="inherit" /> : <PlayArrow />} disabled={running || !target} onClick={runMessageTest}>执行受控发送测试</Button>
+            <Typography variant="caption" color="text.secondary">测试消息带 devtools-test 标识，最多 50 条；不会自动对生产环境执行。</Typography>
+          </Stack>
+        </Paper>
+        <Paper elevation={0} sx={{ p: 2.5, border: '1px solid', borderColor: 'divider' }}>
+          <Typography style={{ fontWeight: 650 }} sx={{ mb: 1.5 }}>媒体测试</Typography>
+          <Button component="label" variant="outlined">选择文件上传<input hidden type="file" onChange={(e) => e.target.files?.[0] && uploadMedia(e.target.files[0])} /></Button>
+          {media && <Alert severity="success" sx={{ mt: 1.5, wordBreak: 'break-all' }}>{media}</Alert>}
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>上传到 AIM 当前 MinIO 链路，并计算 SHA256。</Typography>
+        </Paper>
+        <Paper elevation={0} sx={{ p: 2.5, border: '1px solid', borderColor: 'divider' }}>
+          <Typography style={{ fontWeight: 650 }} sx={{ mb: 1.5 }}>多账号 / 离线测试</Typography>
+          <Typography variant="body2" color="text.secondary">多账号与离线补拉由 Playwright 在独立浏览器上下文执行，不在同一页面切换账号伪造。运行：</Typography><Box component="pre" sx={{ bgcolor: 'action.hover', p: 1.5, borderRadius: 1, mt: 1, fontSize: 12, overflow: 'auto' }}>npx playwright test tests/e2e</Box>
+        </Paper>
+      </Box>
+      <Paper elevation={0} sx={{ p: 2.5, mt: 2, border: '1px solid', borderColor: 'divider' }}>
+        <Stack direction="row" spacing={1} sx={{ mb: 1.5 }}><Typography style={{ fontWeight: 650 }} sx={{ flexGrow: 1 }}>测试记录</Typography><Button size="small" startIcon={<Download />} onClick={exportJSON} disabled={!records.length}>导出 JSON</Button><Button size="small" startIcon={<Download />} onClick={exportMarkdown} disabled={!records.length}>导出 Markdown</Button></Stack>
+        <Divider sx={{ mb: 1 }} />
+        {records.length === 0 ? <Typography color="text.secondary" variant="body2">暂无测试记录</Typography> : records.map((r, i) => <Box key={`${r.at}-${i}`} sx={{ py: 1 }}><Stack direction="row" spacing={1}><Typography variant="body2" style={{ fontWeight: 600 }} sx={{ flexGrow: 1 }}>{r.name}</Typography><Chip size="small" color={r.failed ? 'error' : 'success'} label={`成功 ${r.passed} / 失败 ${r.failed}`} /></Stack>{r.detail && <Typography variant="caption" component="pre" color="text.secondary" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}>{r.detail}</Typography>}</Box>)}
+      </Paper>
+    </Box>
+  );
+}
+function Row({ k, v }: { k: string; v: string }) { return <TableRow><TableCell sx={{ color: 'text.secondary', width: 120 }}>{k}</TableCell><TableCell sx={{ wordBreak: 'break-all' }}>{v}</TableCell></TableRow>; }
+function download(name: string, content: string, type: string) { const blob = new Blob([content], { type }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }

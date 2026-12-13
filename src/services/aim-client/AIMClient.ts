@@ -1,0 +1,496 @@
+import axios, { type AxiosInstance } from 'axios';
+import { API_URL, GATEWAY_URL, PLATFORM_ID, BROKER_URL } from '../../config';
+import type {
+  AIMClientOptions, AIMEventMap, AIMUser, ConnectionState, Conversation, Friend, FriendRequest,
+  GroupInfo, GroupMember, MessageData, UploadResult,
+} from '../../types/aim';
+import { bytesToBase64, decodePush, decodeSendResp, encodeMessageText, encodeWireMessage } from './protocol';
+
+interface ApiResponse<T> {
+  errCode: number;
+  errMsg: string;
+  errDlt?: string;
+  data: T;
+}
+
+interface WireMsgDataLike {
+  sendID: string; recvID?: string; groupID?: string; clientMsgID: string; serverMsgID?: string;
+  senderNickname?: string; senderFaceURL?: string; sessionType: number; contentType: number;
+  content: Uint8Array | string; seq?: number | string; sendTime?: number | string;
+}
+
+interface PendingSend {
+  resolve: (message: MessageData) => void;
+  reject: (error: Error) => void;
+  timeout: number;
+  message: MessageData;
+}
+
+type Listener<K extends keyof AIMEventMap> = (payload: AIMEventMap[K]) => void;
+
+export class AIMError extends Error {
+  code: number;
+  constructor(message: string, code = -1) {
+    super(message);
+    this.name = 'AIMError';
+    this.code = code;
+  }
+}
+
+const genOperationID = () => `aim-web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const genClientMsgID = () => `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+
+export class AIMClient {
+  private readonly options: AIMClientOptions;
+  private readonly http: AxiosInstance;
+  private ws: WebSocket | null = null;
+  private listeners = new Map<keyof AIMEventMap, Set<(payload: never) => void>>();
+  private token = '';
+  private currentUser: AIMUser | null = null;
+  private state: ConnectionState = 'idle';
+  private reconnectAttempt = 0;
+  private reconnectTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
+  private pending = new Map<string, PendingSend>();
+  private manualClose = false;
+  lastHeartbeatAt = 0;
+  lastError = '';
+  reconnectCount = 0;
+
+  constructor(options?: Partial<AIMClientOptions>) {
+    this.options = {
+      apiURL: options?.apiURL ?? API_URL,
+      gatewayURL: options?.gatewayURL ?? GATEWAY_URL,
+      platformID: options?.platformID ?? PLATFORM_ID,
+      operationID: options?.operationID,
+    };
+    this.http = axios.create({ baseURL: this.options.apiURL, timeout: 20000 });
+  }
+
+  async initialize(): Promise<void> {
+    const saved = localStorage.getItem('aim.session');
+    if (!saved) return;
+    try {
+      const session = JSON.parse(saved) as { token: string; user: AIMUser };
+      if (session.token && session.user?.userID) {
+        this.token = session.token;
+        this.currentUser = session.user;
+      }
+    } catch {
+      localStorage.removeItem('aim.session');
+    }
+  }
+
+  async connect(): Promise<void> {
+    if (this.ws?.readyState === WebSocket.OPEN) return;
+    if (!this.token || !this.currentUser) throw new AIMError('请先登录', 1001);
+    this.manualClose = false;
+    this.setState(this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting');
+    const gateway = this.options.gatewayURL.replace(/^http/, 'ws').replace(/\/$/, '');
+    const url = `${gateway}?sendID=${encodeURIComponent(this.currentUser.userID)}&token=${encodeURIComponent(this.token)}&platformID=${this.options.platformID}&operationID=${encodeURIComponent(genOperationID())}&isBackground=false&sdkType=js`;
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(url);
+      this.ws = ws;
+      ws.binaryType = 'arraybuffer';
+      const timeout = window.setTimeout(() => {
+        ws.close();
+        reject(new AIMError('Gateway 连接超时'));
+      }, 12000);
+      ws.onopen = () => {
+        window.clearTimeout(timeout);
+        this.reconnectAttempt = 0;
+        this.lastError = '';
+        this.setState('connected');
+        this.startHeartbeat();
+        resolve();
+      };
+      ws.onmessage = (event) => this.handleFrame(event.data);
+      ws.onerror = () => {
+        this.lastError = 'WebSocket 连接错误';
+      };
+      ws.onclose = (event) => {
+        window.clearTimeout(timeout);
+        this.stopHeartbeat();
+        if (!this.manualClose && this.state !== 'idle') {
+          this.reconnectAttempt += 1;
+          this.reconnectCount += 1;
+          this.setState('reconnecting');
+          this.scheduleReconnect();
+        } else {
+          this.setState(this.manualClose ? 'disconnected' : 'error');
+        }
+        if (event.code === 4003) this.emit('kick', '账号在其它设备登录');
+      };
+    });
+  }
+
+  async login(userID: string, nickname?: string): Promise<AIMUser> {
+    const resp = await axios.post<ApiResponse<{ token: string; user: AIMUser; isNew: boolean }>>(
+      `${BROKER_URL}/api/login`, { userID, nickname },
+    );
+    if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '登录失败', resp.data.errCode);
+    this.token = resp.data.data.token;
+    this.currentUser = resp.data.data.user;
+    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    await this.connect();
+    return this.currentUser;
+  }
+
+  async register(userID: string, nickname: string, faceURL = ''): Promise<AIMUser> {
+    const resp = await axios.post<ApiResponse<{ token: string; user: AIMUser }>>(
+      `${BROKER_URL}/api/register`, { userID, nickname, faceURL },
+    );
+    if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '注册失败', resp.data.errCode);
+    this.token = resp.data.data.token;
+    this.currentUser = resp.data.data.user;
+    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    await this.connect();
+    return this.currentUser;
+  }
+
+  async logout(): Promise<void> {
+    this.manualClose = true;
+    this.stopHeartbeat();
+    this.ws?.close();
+    this.ws = null;
+    this.token = '';
+    this.currentUser = null;
+    localStorage.removeItem('aim.session');
+    this.setState('disconnected');
+  }
+
+  async disconnect(): Promise<void> {
+    this.manualClose = true;
+    this.ws?.close();
+    this.ws = null;
+    this.stopHeartbeat();
+    this.setState('disconnected');
+  }
+
+  async destroy(): Promise<void> {
+    await this.logout();
+    this.listeners.clear();
+  }
+
+  getConnectionState(): ConnectionState { return this.state; }
+  getCurrentUser(): AIMUser | null { return this.currentUser; }
+  get tokenValue(): string { return this.token; }
+  get gatewayURL(): string { return this.options.gatewayURL; }
+  get apiURL(): string { return this.options.apiURL; }
+
+  subscribeEvents<K extends keyof AIMEventMap>(event: K, listener: Listener<K>): () => void {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    this.listeners.get(event)!.add(listener as (payload: never) => void);
+    return () => this.listeners.get(event)?.delete(listener as (payload: never) => void);
+  }
+
+  unsubscribeEvents<K extends keyof AIMEventMap>(event: K, listener: Listener<K>): void {
+    this.listeners.get(event)?.delete(listener as (payload: never) => void);
+  }
+
+  async getConversations(): Promise<Conversation[]> {
+    if (!this.currentUser) return [];
+    const data = await this.request<{ conversationElems?: Conversation[] }>('/conversation/get_sorted_conversation_list', {
+      userID: this.currentUser.userID, pagination: { pageNumber: 1, showNumber: 100 },
+    });
+    const list = data.conversationElems ?? [];
+    const userIDs = new Set<string>();
+    const groupIDs = new Set<string>();
+    for (const c of list) {
+      if (c.conversationID.startsWith('si_')) {
+        const ids = c.conversationID.slice(3).split('_');
+        ids.forEach((id) => id && id !== this.currentUser!.userID && userIDs.add(id));
+      } else if (c.conversationID.startsWith('sg_')) groupIDs.add(c.conversationID.slice(3));
+    }
+    const users = userIDs.size ? await this.getUsersInfo([...userIDs]) : [];
+    const groups = groupIDs.size ? await this.getGroupsInfo([...groupIDs]) : [];
+    const userMap = new Map(users.map((u) => [u.userID, u]));
+    const groupMap = new Map(groups.map((g) => [g.groupID, g]));
+    return list.map((c) => {
+      let displayName = c.msgInfo?.senderName || c.conversationID;
+      let faceURL = '';
+      if (c.conversationID.startsWith('si_')) {
+        const other = c.conversationID.slice(3).split('_').find((id) => id !== this.currentUser!.userID) || '';
+        const u = userMap.get(other);
+        displayName = u?.nickname || (c.msgInfo?.sendID === other ? c.msgInfo?.senderName : '') || other;
+        faceURL = u?.faceURL || '';
+      } else if (c.conversationID.startsWith('sg_')) {
+        const g = groupMap.get(c.conversationID.slice(3));
+        displayName = g?.groupName || c.conversationID;
+        faceURL = g?.faceURL || '';
+      }
+      return { ...c, displayName, faceURL };
+    });
+  }
+
+  async getHistoryMessages(conversationID: string, pageNumber = 1, showNumber = 30): Promise<MessageData[]> {
+    const data = await this.request<{ chatLogs?: Array<{ chatLog: Record<string, unknown> }> }>('/msg/search_msg', {
+      conversationID, pagination: { pageNumber, showNumber },
+    });
+    return (data.chatLogs ?? []).map((item) => this.mapHistory(item.chatLog));
+  }
+
+  async updateProfile(patch: { nickname?: string; faceURL?: string }): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    const userInfo = { userID: this.currentUser.userID, nickname: patch.nickname ?? this.currentUser.nickname, faceURL: patch.faceURL ?? this.currentUser.faceURL };
+    await this.request('/user/update_user_info', { userInfo });
+    this.currentUser = { ...this.currentUser, ...patch };
+    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+  }
+
+  async getUsersInfo(userIDs: string[]): Promise<AIMUser[]> {
+    if (!userIDs.length) return [];
+    const data = await this.request<{ usersInfo?: Array<Record<string, unknown>> }>('/user/get_users_info', { userIDs });
+    return (data.usersInfo ?? []).map((u) => ({
+      userID: String(u.userID ?? ''), nickname: String(u.nickname ?? ''), faceURL: String(u.faceURL ?? ''),
+      createTime: Number(u.createTime ?? 0),
+    }));
+  }
+
+  async getGroupsInfo(groupIDs: string[]): Promise<GroupInfo[]> {
+    if (!groupIDs.length) return [];
+    const data = await this.request<{ groupInfos?: GroupInfo[] }>('/group/get_groups_info', { groupIDs });
+    return data.groupInfos ?? [];
+  }
+
+  async getFriends(): Promise<Friend[]> {
+    if (!this.currentUser) return [];
+    const data = await this.request<{ friendsInfo?: Array<Friend & { friendUser?: { userID: string; nickname: string; faceURL: string } }> }>('/friend/get_friend_list', {
+      userID: this.currentUser.userID, pagination: { pageNumber: 1, showNumber: 100 },
+    });
+    return (data.friendsInfo ?? []).map((f) => ({
+      ...f,
+      friendUserID: f.friendUserID || f.friendUser?.userID || '',
+      friendNickname: f.friendNickname || f.friendUser?.nickname || '',
+      friendFaceURL: f.friendFaceURL || f.friendUser?.faceURL || '',
+    }));
+  }
+
+  async getFriendRequests(): Promise<FriendRequest[]> {
+    if (!this.currentUser) return [];
+    const data = await this.request<{ friendRequests?: FriendRequest[] }>('/friend/get_self_friend_apply_list', {
+      userID: this.currentUser.userID, pagination: { pageNumber: 1, showNumber: 100 },
+    });
+    return data.friendRequests ?? [];
+  }
+
+  async addFriend(toUserID: string, reqMsg = '你好，我想加你为好友'): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/friend/add_friend', { fromUserID: this.currentUser.userID, toUserID, reqMsg });
+  }
+
+  async acceptFriendRequest(fromUserID: string, handleResult = 1): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/friend/add_friend_response', { fromUserID, toUserID: this.currentUser.userID, handleResult });
+  }
+
+  async deleteFriend(friendUserID: string): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/friend/delete_friend', { ownerUserID: this.currentUser.userID, friendUserID });
+  }
+
+  async createGroup(groupName: string, memberUserIDs: string[]): Promise<GroupInfo> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    const data = await this.request<{ groupInfo?: GroupInfo }>('/group/create_group', {
+      ownerUserID: this.currentUser.userID, memberUserIDs, groupInfo: { groupName },
+    });
+    return data.groupInfo ?? { groupID: '', groupName, faceURL: '', ownerUserID: this.currentUser.userID, memberCount: memberUserIDs.length + 1 };
+  }
+
+  async getJoinedGroups(): Promise<GroupInfo[]> {
+    if (!this.currentUser) return [];
+    const data = await this.request<{ groups?: GroupInfo[] }>('/group/get_joined_group_list', {
+      fromUserID: this.currentUser.userID, pagination: { pageNumber: 1, showNumber: 100 },
+    });
+    return data.groups ?? [];
+  }
+
+  async getGroupMembers(groupID: string): Promise<GroupMember[]> {
+    const data = await this.request<{ members?: GroupMember[] }>('/group/get_group_member_list', {
+      groupID, pagination: { pageNumber: 1, showNumber: 200 },
+    });
+    return data.members ?? [];
+  }
+
+  async addGroupMembers(groupID: string, userIDs: string[]): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/group/invite_user_to_group', { groupID, invitedUserIDs: userIDs, ownerUserID: this.currentUser.userID });
+  }
+
+  async quitGroup(groupID: string): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/group/quit_group', { groupID, userID: this.currentUser.userID });
+  }
+
+  async setGroupName(groupID: string, groupName: string): Promise<void> {
+    await this.request('/group/set_group_info', { groupID, groupInfo: { groupName } });
+  }
+
+  async sendMessage(input: {
+    recvID?: string; groupID?: string; text?: string; contentType?: number; content?: string;
+    clientMsgID?: string; timeoutMs?: number;
+  }): Promise<MessageData> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) throw new AIMError('网关未连接');
+    const isGroup = Boolean(input.groupID);
+    const clientMsgID = input.clientMsgID ?? genClientMsgID();
+    const contentType = input.contentType ?? 101;
+    const contentBytes = input.content !== undefined ? encodeMessageText(input.content) : encodeMessageText(input.text ?? '');
+    const message: MessageData = {
+      clientMsgID, sendID: this.currentUser.userID, recvID: input.recvID, groupID: input.groupID,
+      senderNickname: this.currentUser.nickname, senderFaceURL: this.currentUser.faceURL,
+      sessionType: isGroup ? 2 : 1, contentType, content: bytesToBase64(contentBytes),
+      sendTime: Date.now(), status: 'sending',
+    };
+    const msgIncr = `send-${clientMsgID}`;
+    const wire = encodeWireMessage({
+      sendID: message.sendID, recvID: isGroup ? undefined : input.recvID, groupID: isGroup ? input.groupID : undefined,
+      clientMsgID, sessionType: message.sessionType, contentType, content: contentBytes, sendTime: message.sendTime,
+      senderPlatformID: this.options.platformID, senderNickname: message.senderNickname, senderFaceURL: message.senderFaceURL,
+    });
+    const frame = JSON.stringify({ reqIdentifier: 1003, sendID: message.sendID, operationID: genOperationID(), msgIncr, data: bytesToBase64(wire) });
+    return new Promise<MessageData>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        this.pending.delete(msgIncr);
+        reject(new AIMError('消息发送超时'));
+      }, input.timeoutMs ?? 10000);
+      this.pending.set(msgIncr, { resolve, reject, timeout, message });
+      this.ws!.send(new TextEncoder().encode(frame));
+    });
+  }
+
+  async syncOfflineMessages(conversationIDs: string[]): Promise<MessageData[]> {
+    const result: MessageData[] = [];
+    for (const id of conversationIDs) result.push(...await this.getHistoryMessages(id, 1, 30));
+    return result;
+  }
+
+  async uploadFile(file: File, onProgress?: (percent: number) => void): Promise<UploadResult> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    const name = `${this.currentUser.userID}/${Date.now()}_${file.name.replace(/[^\w.\-]+/g, '_')}`;
+    const init = await this.request<{ id: string; url: string; file: string; formData: Record<string, string> }>('/object/initiate_form_data', {
+      name, size: file.size, contentType: file.type || 'application/octet-stream', absolute: true,
+    });
+    const form = new FormData();
+    Object.entries(init.formData).forEach(([k, v]) => form.append(k, v));
+    form.append(init.file || 'file', file, file.name);
+    const uploadResp = await axios.post(init.url, form, {
+      timeout: 60000, onUploadProgress: (e) => { if (e.total) onProgress?.(Math.round((e.loaded / e.total) * 100)); },
+    });
+    if (uploadResp.status >= 300) throw new AIMError(`上传失败: HTTP ${uploadResp.status}`);
+    const completed = await this.request<{ url: string }>('/object/complete_form_data', { id: init.id });
+    const result: UploadResult = { url: completed.url, name: file.name, size: file.size, contentType: file.type };
+    result.sha256 = await sha256(file);
+    return result;
+  }
+
+  async downloadFile(url: string): Promise<Blob> {
+    const resp = await axios.get(url, { responseType: 'blob', timeout: 60000 });
+    return resp.data as Blob;
+  }
+
+  private async request<T>(path: string, body: unknown): Promise<T> {
+    if (!this.token) throw new AIMError('缺少登录 token', 1001);
+    const resp = await this.http.post<ApiResponse<T>>(path, body, {
+      headers: { operationID: genOperationID(), token: this.token },
+    });
+    const payload = resp.data;
+    if (payload.errCode !== 0) throw new AIMError(payload.errMsg || `请求失败 (${payload.errCode})`, payload.errCode);
+    return payload.data;
+  }
+
+  private mapHistory(raw: Record<string, unknown>): MessageData {
+    const content = String(raw.content ?? '');
+    return {
+      clientMsgID: String(raw.clientMsgID ?? ''), serverMsgID: String(raw.serverMsgID ?? ''),
+      sendID: String(raw.sendID ?? ''), recvID: String(raw.recvID ?? ''), groupID: String(raw.groupID ?? ''),
+      senderNickname: String(raw.senderNickname ?? ''), senderFaceURL: String(raw.senderFaceURL ?? ''),
+      sessionType: Number(raw.sessionType ?? 1), contentType: Number(raw.contentType ?? 101),
+      content: bytesToBase64(encodeMessageText(content)), seq: Number(raw.seq ?? 0) || undefined,
+      sendTime: Number(raw.sendTime ?? 0), status: 'received',
+    };
+  }
+
+  private handleFrame(raw: unknown): void {
+    try {
+      const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw as ArrayBuffer);
+      const frame = JSON.parse(text) as { reqIdentifier: number; msgIncr?: string; errCode: number; errMsg?: string; data?: string };
+      if (frame.reqIdentifier === 1003 && frame.msgIncr && this.pending.has(frame.msgIncr)) {
+        const pending = this.pending.get(frame.msgIncr)!;
+        window.clearTimeout(pending.timeout);
+        this.pending.delete(frame.msgIncr);
+        if (frame.errCode !== 0) {
+          pending.reject(new AIMError(frame.errMsg || '消息发送失败', frame.errCode));
+        } else {
+          const resp = frame.data ? decodeSendResp(frame.data) : {};
+          pending.resolve({ ...pending.message, serverMsgID: resp.serverMsgID, sendTime: resp.sendTime || pending.message.sendTime, status: 'sent' });
+        }
+        return;
+      }
+      if (frame.reqIdentifier === 2001 && frame.data) {
+        for (const item of decodePush(frame.data)) this.emit('message', this.mapWire(item));
+      }
+      if (frame.reqIdentifier === 2002) this.emit('kick', frame.errMsg || '账号在其它设备登录');
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : '解析网关消息失败';
+      this.emit('error', this.lastError);
+    }
+  }
+
+  private mapWire(item: WireMsgDataLike): MessageData {
+    return {
+      clientMsgID: item.clientMsgID, serverMsgID: item.serverMsgID,
+      sendID: item.sendID, recvID: item.recvID, groupID: item.groupID,
+      senderNickname: item.senderNickname, senderFaceURL: item.senderFaceURL,
+      sessionType: Number(item.sessionType), contentType: Number(item.contentType),
+      content: typeof item.content === 'string' ? item.content : bytesToBase64(item.content),
+      seq: Number(item.seq) || undefined, sendTime: Number(item.sendTime) || Date.now(), status: 'received',
+    };
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = window.setInterval(() => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.currentUser) return;
+      this.lastHeartbeatAt = Date.now();
+      const data = encodeWireMessage({ sendID: this.currentUser.userID, clientMsgID: genClientMsgID(), sessionType: 1, contentType: 101, content: new Uint8Array(), sendTime: Date.now() });
+      // 1001 心跳请求会返回业务错误，但能刷新网关读超时，且不会影响连接。
+      this.ws.send(new TextEncoder().encode(JSON.stringify({ reqIdentifier: 1001, sendID: this.currentUser.userID, operationID: genOperationID(), msgIncr: `hb-${Date.now()}`, data: bytesToBase64(data) })));
+    }, 25000);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer !== null) return;
+    const delay = Math.min(30000, 1000 * 2 ** Math.min(this.reconnectAttempt, 5));
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect().catch((error) => {
+        this.lastError = error instanceof Error ? error.message : '重连失败';
+        this.reconnectAttempt += 1;
+        this.scheduleReconnect();
+      });
+    }, delay);
+  }
+
+  private setState(state: ConnectionState): void {
+    this.state = state;
+    this.emit('connection', state);
+  }
+
+  private emit<K extends keyof AIMEventMap>(event: K, payload: AIMEventMap[K]): void {
+    this.listeners.get(event)?.forEach((listener) => (listener as (payload: AIMEventMap[K]) => void)(payload));
+  }
+}
+
+async function sha256(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export const aimClient = new AIMClient();

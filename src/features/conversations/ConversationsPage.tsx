@@ -1,0 +1,79 @@
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Avatar, Badge, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton,
+  InputAdornment, List, ListItemButton, ListItemAvatar, ListItemText, Stack, TextField, Tooltip, Typography, Alert,
+} from '@mui/material';
+import { AddComment, Search, Refresh } from '@mui/icons-material';
+import { useSearchParams } from 'react-router-dom';
+import { aimClient } from '../../services/aim-client/AIMClient';
+import { useAuthStore } from '../../stores/auth';
+import { ChatPanel } from '../chat/ChatPanel';
+import { directConversationID } from '../../utils/conversation';
+import { shortTime } from '../../utils/format';
+
+export function ConversationsPage() {
+  const me = useAuthStore((s) => s.user)!;
+  const [params, setParams] = useSearchParams();
+  const activeID = params.get('c') || '';
+  const peer = params.get('peer') || '';
+  const [filter, setFilter] = useState('');
+  const [newOpen, setNewOpen] = useState(false);
+  const [newPeer, setNewPeer] = useState('');
+  const [newError, setNewError] = useState('');
+  const conversations = useQuery({ queryKey: ['conversations'], queryFn: () => aimClient.getConversations(), refetchInterval: 30000 });
+
+  const list = useMemo(() => (conversations.data ?? []).filter((c) => !filter || (c.displayName || '').toLowerCase().includes(filter.toLowerCase())), [conversations.data, filter]);
+  const active = list.find((c) => c.conversationID === activeID) || (activeID ? undefined : undefined);
+  const showChat = Boolean(activeID);
+
+  const open = (id: string, p?: string) => {
+    const next = new URLSearchParams(); next.set('c', id); if (p) next.set('peer', p); setParams(next);
+  };
+  const startChat = () => {
+    const id = newPeer.trim();
+    if (!/^[a-zA-Z0-9_.-]{2,64}$/.test(id)) { setNewError('请输入合法用户 ID'); return; }
+    if (id === me.userID) { setNewError('不能和自己聊天'); return; }
+    const cid = directConversationID(me.userID, id);
+    setNewOpen(false); setNewPeer(''); setNewError(''); open(cid, id);
+  };
+
+  return (
+    <Box sx={{ height: '100vh', display: 'flex', minHeight: 0 }}>
+      <Box sx={{ width: { xs: '100%', md: 320 }, flexShrink: 0, borderRight: '1px solid', borderColor: 'divider', display: showChat ? { xs: 'none', md: 'flex' } : 'flex', flexDirection: 'column', bgcolor: 'background.paper' }}>
+        <Box sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.25 }}>
+            <Typography variant="h6" style={{ fontWeight: 700 }} sx={{ flexGrow: 1 }}>消息</Typography>
+            <Tooltip title="刷新会话"><IconButton size="small" onClick={() => conversations.refetch()}><Refresh fontSize="small" /></IconButton></Tooltip>
+            <Tooltip title="发起新会话"><IconButton size="small" onClick={() => setNewOpen(true)}><AddComment fontSize="small" /></IconButton></Tooltip>
+          </Stack>
+          <TextField size="small" fullWidth placeholder="搜索会话" value={filter} onChange={(e) => setFilter(e.target.value)} slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }} />
+        </Box>
+        {conversations.isError && <Alert severity="error" sx={{ m: 1 }} action={<Button onClick={() => conversations.refetch()}>重试</Button>}>{conversations.error instanceof Error ? conversations.error.message : '会话加载失败'}</Alert>}
+        {conversations.isLoading ? <Box sx={{ p: 3, textAlign: 'center' }}><CircularProgress size={26} /></Box> : (
+          <List sx={{ overflowY: 'auto', flexGrow: 1, p: 0.75 }}>
+            {list.map((c) => {
+              const preview = c.msgInfo?.contentType === 101 ? (c.msgInfo.content ?? '') : `[${c.msgInfo?.contentType === 102 ? '图片' : c.msgInfo?.contentType === 150 ? '文件' : '消息'}]`;
+              return (
+                <ListItemButton key={c.conversationID} selected={activeID === c.conversationID} onClick={() => open(c.conversationID)} sx={{ borderRadius: 2, mb: 0.5, py: 1 }}>
+                  <ListItemAvatar><Badge badgeContent={c.unreadCount || 0} color="error" max={99}><Avatar src={c.faceURL} sx={{ width: 42, height: 42 }}>{(c.displayName || '?').slice(0, 1)}</Avatar></Badge></ListItemAvatar>
+                  <ListItemText primary={<Box sx={{ display: 'flex', gap: 1 }}><Typography variant="body2" style={{ fontWeight: 650 }} noWrap sx={{ flexGrow: 1 }}>{c.displayName || c.conversationID}</Typography><Typography variant="caption" color="text.secondary">{shortTime(c.msgInfo?.latestMsgRecvTime)}</Typography></Box>} secondary={<Typography variant="caption" color="text.secondary" noWrap>{preview}</Typography>} />
+                </ListItemButton>
+              );
+            })}
+            {!conversations.isLoading && list.length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 8 }}>暂无会话<br />点击右上角发起聊天</Typography>}
+          </List>
+        )}
+        <Divider />
+        <Typography variant="caption" color="text.secondary" sx={{ p: 1.5 }}>Gateway {aimClient.getConnectionState() === 'connected' ? '已连接' : '未连接'} · 会话每 30 秒自动刷新</Typography>
+      </Box>
+      {showChat ? <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex' }}><ChatPanel conversationID={activeID} peer={peer} conversation={active} onBack={() => setParams({})} /></Box>
+        : <Box sx={{ flexGrow: 1, display: { xs: 'none', md: 'grid' }, placeItems: 'center', bgcolor: 'background.default' }}><Box sx={{ textAlign: 'center' }}><Typography variant="h5" style={{ fontWeight: 700 }}>选择会话开始聊天</Typography><Typography color="text.secondary" sx={{ mt: 1 }}>支持单聊、群聊、图片与文件消息</Typography></Box></Box>}
+      <Dialog open={newOpen} onClose={() => setNewOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>发起新会话</DialogTitle>
+        <DialogContent><TextField autoFocus fullWidth label="对方用户 ID" value={newPeer} onChange={(e) => setNewPeer(e.target.value)} sx={{ mt: 1 }} error={Boolean(newError)} helperText={newError || '输入已注册 AIM 用户 ID'} /></DialogContent>
+        <DialogActions><Button onClick={() => setNewOpen(false)}>取消</Button><Button variant="contained" onClick={startChat}>开始聊天</Button></DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
