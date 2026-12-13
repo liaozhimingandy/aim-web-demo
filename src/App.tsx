@@ -24,4 +24,12 @@ function Bootstrap() {
   return <AppRouter />;
 }
 
-export default function App() { return <AppProviders><BrowserRouter><Bootstrap /></BrowserRouter></AppProviders>; }
+export default function App() {
+  return (
+    <AppProviders>
+      <BrowserRouter basename={import.meta.env.BASE_URL}>
+        <Bootstrap />
+      </BrowserRouter>
+    </AppProviders>
+  );
+}
