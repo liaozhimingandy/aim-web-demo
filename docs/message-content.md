@@ -37,6 +37,15 @@
 你好
 ```
 
+@ 消息（106）：正文与 at 列表都在 JSON 里，`text` 必填
+
+```json
+{ "text": "@Local B 看这里", "atUserList": ["u_local_b"] }
+```
+
+`atUserList` 里用 `"AtAllTag"` 表示 @所有人。服务端会拒绝没有 `text` 的 106，也会拒绝把纯
+文本直接当成 106 发送。
+
 图片（102）：
 
 ```json
