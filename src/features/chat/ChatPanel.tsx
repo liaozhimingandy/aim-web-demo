@@ -61,7 +61,10 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   };
 
   const send = async (contentType = 101, content?: string) => {
-    if (!isGroup && !otherID) { setError('缺少会话对象'); return; }
+    if (!isGroup && !otherID) {
+      setError(`无法从会话 ID ${conversationID} 解析出对端用户：当前登录账号（${me.userID}）不是该会话的一方，或链接里的会话 ID 不正确。请从会话列表打开，或带上 peer 参数。`);
+      return;
+    }
     const payloadText = content ?? text;
     if (contentType === 101 && !payloadText.trim()) return;
     setSending(true); setError('');

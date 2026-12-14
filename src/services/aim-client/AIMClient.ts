@@ -6,6 +6,7 @@ import type {
   GroupInfo, GroupMember, MessageData, UploadResult,
 } from '../../types/aim';
 import { bytesToBase64, decodePush, decodeSendResp, encodeMessageText, encodeWireMessage } from './protocol';
+import { conversationPeer } from '../../utils/conversation';
 
 interface ApiResponse<T> {
   errCode: number;
@@ -255,8 +256,8 @@ export class AIMClient {
     const groupIDs = new Set<string>();
     for (const c of list) {
       if (c.conversationID.startsWith('si_')) {
-        const ids = c.conversationID.slice(3).split('_');
-        ids.forEach((id) => id && id !== this.currentUser!.userID && userIDs.add(id));
+        const other = conversationPeer(c.conversationID, this.currentUser.userID);
+        if (other) userIDs.add(other);
       } else if (c.conversationID.startsWith('sg_')) groupIDs.add(c.conversationID.slice(3));
     }
     const users = userIDs.size ? await this.getUsersInfo([...userIDs]) : [];
@@ -267,7 +268,7 @@ export class AIMClient {
       let displayName = c.msgInfo?.senderName || c.conversationID;
       let faceURL = '';
       if (c.conversationID.startsWith('si_')) {
-        const other = c.conversationID.slice(3).split('_').find((id) => id !== this.currentUser!.userID) || '';
+        const other = conversationPeer(c.conversationID, this.currentUser!.userID);
         const u = userMap.get(other);
         displayName = u?.nickname || (c.msgInfo?.sendID === other ? c.msgInfo?.senderName : '') || other;
         faceURL = u?.faceURL || '';
