@@ -1,38 +1,113 @@
 import { useState } from 'react';
-import { Alert, Box, Button, CircularProgress, Paper, Stack, TextField, Typography } from '@mui/material';
+import {
+  Alert, Box, Button, CircularProgress, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
+} from '@mui/material';
 import { Link, useNavigate } from 'react-router-dom';
 import { aimClient } from '../../services/aim-client/AIMClient';
 import { useAuthStore } from '../../stores/auth';
 import { ConnectionSettings } from './ConnectionSettings';
 
+type LoginMode = 'broker' | 'token';
+
 export function LoginPage() {
   const navigate = useNavigate();
   const setUser = useAuthStore((s) => s.setUser);
+  const [mode, setMode] = useState<LoginMode>('broker');
   const [userID, setUserID] = useState('');
+  const [token, setToken] = useState('');
+  const [tokenUserID, setTokenUserID] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const canSubmit = mode === 'broker' ? Boolean(userID.trim()) : Boolean(token.trim());
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSubmit) return;
     setBusy(true); setError('');
-    try { setUser(await aimClient.login(userID.trim())); navigate('/app/conversations'); }
-    catch (err) { setError(err instanceof Error ? err.message : '登录失败'); }
-    finally { setBusy(false); }
+    try {
+      const user = mode === 'broker'
+        ? await aimClient.login(userID.trim())
+        : await aimClient.loginWithToken(token, tokenUserID);
+      setUser(user);
+      navigate('/app/conversations');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '登录失败');
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2, bgcolor: 'background.default' }}>
-      <Stack spacing={1.5} sx={{ width: 400, maxWidth: '100%' }}>
+      <Stack spacing={1.5} sx={{ width: 440, maxWidth: '100%' }}>
         <Paper elevation={0} sx={{ width: '100%', p: 4, border: '1px solid', borderColor: 'divider' }}>
           <Typography variant="h4" sx={{ fontWeight: 700, letterSpacing: -0.5 }}>AIM</Typography>
           <Typography color="text.secondary" sx={{ mt: 0.5, mb: 3 }}>安全、独立的即时通讯客户端</Typography>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           <Box component="form" onSubmit={submit}>
             <Stack spacing={2}>
-              <TextField label="用户 ID" value={userID} onChange={(e) => setUserID(e.target.value)} required autoFocus helperText="由字母、数字、下划线或点组成" />
-              <Button type="submit" variant="contained" size="large" disabled={busy || !userID.trim()}>{busy ? <CircularProgress size={22} color="inherit" /> : '登录'}</Button>
+              <ToggleButtonGroup
+                value={mode}
+                exclusive
+                fullWidth
+                size="small"
+                onChange={(_event, value: LoginMode | null) => { if (value) { setMode(value); setError(''); } }}
+              >
+                <ToggleButton value="broker">Token Broker</ToggleButton>
+                <ToggleButton value="token">直接填 Token</ToggleButton>
+              </ToggleButtonGroup>
+
+              {mode === 'broker' ? (
+                <TextField
+                  label="用户 ID"
+                  value={userID}
+                  onChange={(e) => setUserID(e.target.value)}
+                  required
+                  autoFocus
+                  helperText="由字母、数字、下划线或点组成"
+                />
+              ) : (
+                <>
+                  <TextField
+                    label="用户 Token"
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    required
+                    autoFocus
+                    multiline
+                    minRows={3}
+                    placeholder="粘贴 /auth/get_user_token 返回的 token"
+                    helperText="支持带 Bearer 前缀；Token 只保存在当前浏览器"
+                  />
+                  <TextField
+                    label="用户 ID（可选）"
+                    value={tokenUserID}
+                    onChange={(e) => setTokenUserID(e.target.value)}
+                    helperText="留空时从 JWT 的 UserID 自动解析"
+                  />
+                  <Alert severity="info" sx={{ alignItems: 'flex-start' }}>
+                    <Typography variant="body2">
+                      先用管理员凭据调用 /auth/get_admin_token，再带管理员 token 调用 /auth/get_user_token
+                      （userID + platformID=5）拿到用户 token。此模式不经过 Broker，Broker 不可用时也能进入。
+                    </Typography>
+                  </Alert>
+                </>
+              )}
+
+              <Button type="submit" variant="contained" size="large" disabled={busy || !canSubmit}>
+                {busy
+                  ? <CircularProgress size={22} color="inherit" />
+                  : mode === 'broker' ? '登录' : '用 Token 进入'}
+              </Button>
             </Stack>
           </Box>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>还没有账号？<Link to="/register">注册 AIM 账号</Link></Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>登录由 Token Broker 使用服务端 admin 凭据签发真实 AIM 用户 token，浏览器不会接触 admin secret。</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>
+            还没有账号？<Link to="/register">注册 AIM 账号</Link>
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
+            Broker 模式由服务端 admin 凭据签发真实 AIM 用户 token，浏览器不会接触 admin secret。
+          </Typography>
         </Paper>
         <ConnectionSettings />
       </Stack>

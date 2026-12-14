@@ -41,6 +41,16 @@ npm run dev      # 终端 2：Vite，默认 5173
 
 打开 `http://127.0.0.1:5173`，注册两个账号（例如 `aim_web_a`、`aim_web_b`），即可互发消息。
 
+## Token 直连模式
+
+登录页可以在 **Token Broker** 和 **直接填 Token** 之间切换。Broker 不可用、或需要用自己调管理接口拿到的 token 做测试时，选择“直接填 Token”：
+
+1. 用管理员凭据调用 `POST /auth/get_admin_token` 拿到管理员 token；
+2. 带管理员 token 调用 `POST /auth/get_user_token`，body 传 `userID` 和 `platformID=5`，拿到用户 token；
+3. 把用户 token 粘贴到登录页，用户 ID 可留空（从 JWT 的 `UserID` 自动解析）。
+
+Token 模式会先用 `/user/get_users_info` 校验用户，再连接 Gateway 进入界面。管理员 token（`platformID=10`）不能直接登录，会被拒绝并提示改用用户 token。
+
 如果不想改 `.env`，也可以直接在登录页点击“连接设置”，填写 Gateway、HTTP API 和 Token Broker 地址。地址只保存在当前浏览器，刷新后仍然有效；点击“填入本机地址”可快速填入：
 
 | 字段 | 本机示例 |

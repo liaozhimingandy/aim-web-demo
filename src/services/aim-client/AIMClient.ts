@@ -165,6 +165,45 @@ export class AIMClient {
     return this.currentUser;
   }
 
+  /**
+   * 直接使用外部签发的用户 Token 登录，不经过 Token Broker。
+   * 先用 /user/get_users_info 校验 Token 与用户是否匹配，再建立 Gateway 连接。
+   */
+  async loginWithToken(rawToken: string, userIDHint = ''): Promise<AIMUser> {
+    const token = rawToken.trim().replace(/^Bearer\s+/i, '');
+    if (!token) throw new AIMError('请填写用户 Token', 1001);
+
+    const claims = decodeJwtPayload(token);
+    const claimUserID = typeof claims?.UserID === 'string'
+      ? claims.UserID
+      : typeof claims?.userID === 'string' ? claims.userID : '';
+    const userID = userIDHint.trim() || claimUserID;
+    if (!userID) throw new AIMError('无法从 Token 解析用户 ID，请手动填写用户 ID', 1001);
+
+    const claimPlatformID = Number(claims?.PlatformID ?? claims?.platformID ?? 0);
+    if (claimPlatformID === 10) {
+      throw new AIMError('这是管理员 Token，不能直接登录；请调用 /auth/get_user_token 签发用户 Token', 1001);
+    }
+
+    const previousToken = this.token;
+    const previousUser = this.currentUser;
+    this.token = token;
+    this.currentUser = { userID, nickname: userID, faceURL: '' };
+    try {
+      const users = await this.getUsersInfo([userID]);
+      if (!users.length) throw new AIMError(`用户 ${userID} 不存在，请先注册`, 1002);
+      this.currentUser = users[0];
+    } catch (error) {
+      this.token = previousToken;
+      this.currentUser = previousUser;
+      throw new AIMError(tokenLoginErrorMessage(error), 1001);
+    }
+
+    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    await this.connect();
+    return this.currentUser;
+  }
+
   async logout(): Promise<void> {
     this.manualClose = true;
     this.stopHeartbeat();
@@ -503,6 +542,30 @@ export class AIMClient {
   private emit<K extends keyof AIMEventMap>(event: K, payload: AIMEventMap[K]): void {
     this.listeners.get(event)?.forEach((listener) => (listener as (payload: AIMEventMap[K]) => void)(payload));
   }
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  const part = token.split('.')[1];
+  if (!part) return null;
+  try {
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function tokenLoginErrorMessage(error: unknown): string {
+  if (error instanceof AIMError) return error.message;
+  if (axios.isAxiosError(error)) {
+    const payload = error.response?.data as { errMsg?: string } | undefined;
+    if (payload?.errMsg) return payload.errMsg;
+    if (error.response?.status === 401 || error.response?.status === 403) return 'Token 无效或已过期';
+    return error.message || 'Token 校验失败';
+  }
+  return error instanceof Error ? error.message : 'Token 校验失败';
 }
 
 async function sha256(file: File): Promise<string> {
