@@ -1,4 +1,25 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Node does not load .env automatically when the script is run directly.
+// Keep the broker self-contained: read the project .env without adding a dependency.
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+loadEnvFile(path.join(projectRoot, '.env'));
+
+function loadEnvFile(file) {
+  if (!fs.existsSync(file)) return;
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!match) continue;
+    let value = match[2].trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (!process.env[match[1]]) process.env[match[1]] = value;
+  }
+}
 
 const PORT = Number(process.env.AIM_BROKER_PORT || 3001);
 const API = (process.env.AIM_API_URL || 'http://127.0.0.1:10002').replace(/\/$/, '');
@@ -28,7 +49,6 @@ async function userToken(admin, userID) {
 
 async function ensureUser(admin, user) {
   try {
-    await call('/user/get_users_info', { userIDs: [user.userID] }, admin);
     const info = await call('/user/get_users_info', { userIDs: [user.userID] }, admin);
     if (info.usersInfo?.length) return;
   } catch { /* register below */ }
