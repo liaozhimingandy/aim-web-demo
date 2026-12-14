@@ -3,12 +3,10 @@ import { ErrorOutlined, Replay } from '@mui/icons-material';
 import type { MessageData } from '../../types/aim';
 import { decodeMessageText } from '../../services/aim-client/protocol';
 import { formatTime } from '../../utils/format';
-
-interface ParsedFile { url?: string; fileName?: string; fileSize?: number }
-
-function parseMedia(content: string): ParsedFile {
-  try { return JSON.parse(decodeMessageText(content)) as ParsedFile; } catch { return {}; }
-}
+import {
+  ContentType, decodeTextContent, parseCard, parseFile, parseJsonObject, parseLocation, parsePicture, parseSticker,
+  parseVideo, parseVoice,
+} from '../../utils/messageContent';
 
 export function MessageBubble({ message, mine, onRetry }: { message: MessageData; mine: boolean; onRetry?: (m: MessageData) => void }) {
   if (message.sessionType === 4 || message.contentType === 210) {
@@ -34,25 +32,93 @@ export function MessageBubble({ message, mine, onRetry }: { message: MessageData
 }
 
 function renderContent(message: MessageData) {
-  if (message.contentType === 101) return <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{decodeMessageText(message.content)}</Typography>;
-  if (message.contentType === 102) {
-    const media = parseMedia(message.content);
-    return media.url ? <Box component="img" src={media.url} alt={media.fileName || '图片'} sx={{ maxWidth: 280, maxHeight: 260, borderRadius: 1, display: 'block' }} /> : <Typography variant="body2">[图片]</Typography>;
+  switch (message.contentType) {
+    case ContentType.TEXT:
+    case ContentType.AT_TEXT:
+      return <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{decodeTextContent(message.content)}</Typography>;
+
+    case ContentType.PICTURE: {
+      const picture = parsePicture(message.content);
+      const src = picture?.sourcePicture?.url || picture?.url;
+      return src
+        ? <Box component="img" src={src} alt={picture?.fileName || '图片'} sx={{ maxWidth: 280, maxHeight: 260, borderRadius: 1, display: 'block' }} />
+        : <Typography variant="body2">[图片]</Typography>;
+    }
+
+    case ContentType.VOICE: {
+      const voice = parseVoice(message.content);
+      const src = voice?.url || voice?.sourceUrl;
+      return src ? (
+        <Box sx={{ minWidth: 160 }}>
+          <Box component="audio" src={src} controls sx={{ height: 32, maxWidth: 240 }} />
+          {voice?.duration ? <Typography variant="caption" sx={{ opacity: 0.75, display: 'block' }}>{Math.round(voice.duration / 1000)} 秒</Typography> : null}
+        </Box>
+      ) : <Typography variant="body2">[语音]</Typography>;
+    }
+
+    case ContentType.VIDEO: {
+      const video = parseVideo(message.content);
+      const src = video?.videoUrl || video?.url;
+      return src
+        ? <Box component="video" src={src} controls poster={video?.snapshotUrl} sx={{ maxWidth: 280, borderRadius: 1, display: 'block' }} />
+        : <Typography variant="body2">[视频]</Typography>;
+    }
+
+    // 150 只用于兼容历史脏数据，新消息统一使用 105。
+    case ContentType.FILE:
+    case 150: {
+      const file = parseFile(message.content);
+      const src = file?.url || file?.fileUrl || file?.sourceUrl;
+      return (
+        <Box sx={{ minWidth: 180 }}>
+          <Typography variant="body2" style={{ fontWeight: 600 }} noWrap>{file?.fileName || '文件'}</Typography>
+          {file?.fileSize ? <Typography variant="caption" sx={{ opacity: 0.75 }}>{formatSize(file.fileSize)}</Typography> : null}
+          {src ? <Link href={src} target="_blank" rel="noreferrer" underline="hover" sx={{ display: 'block', mt: 0.5, color: 'inherit', fontSize: 13 }}>下载文件</Link> : null}
+        </Box>
+      );
+    }
+
+    case ContentType.CARD: {
+      const card = parseCard(message.content);
+      return (
+        <Box sx={{ minWidth: 160 }}>
+          <Typography variant="body2" style={{ fontWeight: 600 }}>{card?.nickname || card?.userID || '名片'}</Typography>
+          {card?.userID ? <Typography variant="caption" sx={{ opacity: 0.75 }}>{card.userID}</Typography> : null}
+        </Box>
+      );
+    }
+
+    case ContentType.LOCATION: {
+      const location = parseLocation(message.content);
+      const lat = Number(location?.latitude);
+      const lng = Number(location?.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return <Typography variant="body2">[位置]</Typography>;
+      return (
+        <Box sx={{ minWidth: 160 }}>
+          <Typography variant="body2" style={{ fontWeight: 600 }}>{location?.description || '位置'}</Typography>
+          <Link href={`https://uri.amap.com/marker?position=${lng},${lat}`} target="_blank" rel="noreferrer" underline="hover" sx={{ display: 'block', mt: 0.5, color: 'inherit', fontSize: 13 }}>
+            {lat.toFixed(5)}, {lng.toFixed(5)}
+          </Link>
+        </Box>
+      );
+    }
+
+    case ContentType.MERGER:
+      return <Typography variant="body2">[聊天记录]</Typography>;
+
+    case ContentType.CUSTOM: {
+      const sticker = parseSticker(message.content);
+      if (sticker) {
+        return <Box component="img" src={sticker.url} alt={sticker.stickerID || '表情'} sx={{ width: sticker.width || 120, height: sticker.height || 'auto', maxWidth: 180, display: 'block' }} />;
+      }
+      const custom = parseJsonObject(message.content);
+      const label = typeof custom?.customType === 'string' ? custom.customType : '';
+      return <Typography variant="body2">{label ? `[自定义消息: ${label}]` : '[自定义消息]'}</Typography>;
+    }
+
+    default:
+      return <Typography variant="body2">[消息类型 {message.contentType}]</Typography>;
   }
-  if (message.contentType === 150) {
-    const media = parseMedia(message.content);
-    return (
-      <Box sx={{ minWidth: 180 }}>
-        <Typography variant="body2" style={{ fontWeight: 600 }} noWrap>{media.fileName || '文件'}</Typography>
-        {media.fileSize ? <Typography variant="caption" sx={{ opacity: 0.75 }}>{formatSize(media.fileSize)}</Typography> : null}
-        {media.url ? <Link href={media.url} target="_blank" rel="noreferrer" underline="hover" sx={{ display: 'block', mt: 0.5, color: 'inherit', fontSize: 13 }}>下载文件</Link> : null}
-      </Box>
-    );
-  }
-  if (message.contentType === 109) {
-    const media = parseMedia(message.content);
-    return <Typography variant="body2">[视频] {media.fileName || ''}</Typography>;
-  }
-  return <Typography variant="body2">[消息类型 {message.contentType}]</Typography>;
 }
+
 function formatSize(bytes: number): string { if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`; return `${(bytes / 1024 ** 2).toFixed(1)} MB`; }

@@ -9,6 +9,7 @@ import { aimClient } from '../../services/aim-client/AIMClient';
 import { useAuthStore } from '../../stores/auth';
 import { MessageBubble } from '../../components/message/MessageBubble';
 import { conversationPeer, directConversationID, groupConversationID } from '../../utils/conversation';
+import { ContentType, buildPictureContent, buildFileContent } from '../../utils/messageContent';
 
 interface Props { conversationID: string; peer?: string; conversation?: Conversation; groupName?: string; onBack?: () => void; }
 
@@ -97,8 +98,9 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     try {
       const result: UploadResult = await aimClient.uploadFile(file, setUploading);
       const isImage = file.type.startsWith('image/');
-      const payload = JSON.stringify({ url: result.url, fileName: result.name, fileSize: result.size, fileType: result.contentType });
-      await send(isImage ? 102 : 150, payload);
+      const contentType = isImage ? ContentType.PICTURE : ContentType.FILE;
+      const payload = isImage ? await buildPictureContent(file, result) : buildFileContent(result);
+      await send(contentType, payload);
     } catch (e) { setError(e instanceof Error ? e.message : '文件上传失败'); }
     finally { setUploading(0); if (fileRef.current) fileRef.current.value = ''; if (imageRef.current) imageRef.current.value = ''; }
   };

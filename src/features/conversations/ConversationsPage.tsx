@@ -10,6 +10,7 @@ import { aimClient } from '../../services/aim-client/AIMClient';
 import { useAuthStore } from '../../stores/auth';
 import { ChatPanel } from '../chat/ChatPanel';
 import { directConversationID } from '../../utils/conversation';
+import { ContentType, normalizeTextPayload } from '../../utils/messageContent';
 import { shortTime } from '../../utils/format';
 
 export function ConversationsPage() {
@@ -53,7 +54,7 @@ export function ConversationsPage() {
         {conversations.isLoading ? <Box sx={{ p: 3, textAlign: 'center' }}><CircularProgress size={26} /></Box> : (
           <List sx={{ overflowY: 'auto', flexGrow: 1, p: 0.75 }}>
             {list.map((c) => {
-              const preview = c.msgInfo?.contentType === 101 ? (c.msgInfo.content ?? '') : `[${c.msgInfo?.contentType === 102 ? '图片' : c.msgInfo?.contentType === 150 ? '文件' : '消息'}]`;
+              const preview = previewOf(c.msgInfo?.contentType, c.msgInfo?.content);
               return (
                 <ListItemButton key={c.conversationID} selected={activeID === c.conversationID} onClick={() => open(c.conversationID)} sx={{ borderRadius: 2, mb: 0.5, py: 1 }}>
                   <ListItemAvatar><Badge badgeContent={c.unreadCount || 0} color="error" max={99}><Avatar src={c.faceURL} sx={{ width: 42, height: 42 }}>{(c.displayName || '?').slice(0, 1)}</Avatar></Badge></ListItemAvatar>
@@ -76,4 +77,21 @@ export function ConversationsPage() {
       </Dialog>
     </Box>
   );
+}
+
+function previewOf(contentType?: number, content?: string): string {
+  if (!contentType) return '';
+  if (contentType === ContentType.TEXT || contentType === ContentType.AT_TEXT) return normalizeTextPayload(content ?? '');
+  switch (contentType) {
+    case ContentType.PICTURE: return '[图片]';
+    case ContentType.VOICE: return '[语音]';
+    case ContentType.VIDEO: return '[视频]';
+    case ContentType.FILE:
+    case 150: return '[文件]';
+    case ContentType.CARD: return '[名片]';
+    case ContentType.LOCATION: return '[位置]';
+    case ContentType.MERGER: return '[聊天记录]';
+    case ContentType.CUSTOM: return '[自定义消息]';
+    default: return '[消息]';
+  }
 }
