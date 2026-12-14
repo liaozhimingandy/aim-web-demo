@@ -4,7 +4,7 @@ import type { MessageData } from '../../types/aim';
 import { decodeMessageText } from '../../services/aim-client/protocol';
 import { formatTime } from '../../utils/format';
 import {
-  ContentType, decodeTextContent, parseCard, parseFile, parseJsonObject, parseLocation, parsePicture, parseSticker,
+  ContentType, decodeTextContent, parseAtText, parseCard, parseFile, parseJsonObject, parseLocation, parsePicture, parseSticker,
   parseVideo, parseVoice,
 } from '../../utils/messageContent';
 
@@ -34,8 +34,25 @@ export function MessageBubble({ message, mine, onRetry }: { message: MessageData
 function renderContent(message: MessageData) {
   switch (message.contentType) {
     case ContentType.TEXT:
-    case ContentType.AT_TEXT:
       return <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{decodeTextContent(message.content)}</Typography>;
+
+    case ContentType.AT_TEXT: {
+      // 106 是结构化 @ 消息，正文在 JSON 的 text 字段；历史上也有纯文本形态，一并兼容。
+      const at = parseAtText(message.content);
+      if (!at) return <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{decodeTextContent(message.content)}</Typography>;
+      const atAll = at.atUserList?.includes('AtAllTag');
+      const others = (at.atUserList ?? []).filter((id) => id !== 'AtAllTag');
+      return (
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{at.text}</Typography>
+          {(atAll || others.length > 0) && (
+            <Typography variant="caption" sx={{ display: 'block', opacity: 0.75, mt: 0.25 }}>
+              {atAll ? '@所有人' : `@ ${others.join('、')}`}
+            </Typography>
+          )}
+        </Box>
+      );
+    }
 
     case ContentType.PICTURE: {
       const picture = parsePicture(message.content);

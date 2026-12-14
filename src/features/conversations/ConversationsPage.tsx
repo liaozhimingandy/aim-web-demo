@@ -10,7 +10,7 @@ import { aimClient } from '../../services/aim-client/AIMClient';
 import { useAuthStore } from '../../stores/auth';
 import { ChatPanel } from '../chat/ChatPanel';
 import { directConversationID } from '../../utils/conversation';
-import { ContentType, normalizeTextPayload } from '../../utils/messageContent';
+import { ContentType, normalizeTextPayload, parseAtText } from '../../utils/messageContent';
 import { shortTime } from '../../utils/format';
 
 export function ConversationsPage() {
@@ -68,7 +68,7 @@ export function ConversationsPage() {
         <Divider />
         <Typography variant="caption" color="text.secondary" sx={{ p: 1.5 }}>Gateway {aimClient.getConnectionState() === 'connected' ? '已连接' : '未连接'} · 会话每 30 秒自动刷新</Typography>
       </Box>
-      {showChat ? <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex' }}><ChatPanel conversationID={activeID} peer={peer} conversation={active} onBack={() => setParams({})} /></Box>
+      {showChat ? <Box sx={{ flex: '1 1 auto', minWidth: 0, display: 'flex', overflow: 'hidden' }}><ChatPanel conversationID={activeID} peer={peer} conversation={active} onBack={() => setParams({})} /></Box>
         : <Box sx={{ flexGrow: 1, display: { xs: 'none', md: 'grid' }, placeItems: 'center', bgcolor: 'background.default' }}><Box sx={{ textAlign: 'center' }}><Typography variant="h5" style={{ fontWeight: 700 }}>选择会话开始聊天</Typography><Typography color="text.secondary" sx={{ mt: 1 }}>支持单聊、群聊、图片与文件消息</Typography></Box></Box>}
       <Dialog open={newOpen} onClose={() => setNewOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>发起新会话</DialogTitle>
@@ -81,7 +81,12 @@ export function ConversationsPage() {
 
 function previewOf(contentType?: number, content?: string): string {
   if (!contentType) return '';
-  if (contentType === ContentType.TEXT || contentType === ContentType.AT_TEXT) return normalizeTextPayload(content ?? '');
+  if (contentType === ContentType.TEXT) return normalizeTextPayload(content ?? '');
+  if (contentType === ContentType.AT_TEXT) {
+    // @ 消息的 content 是 JSON，列表里只显示正文。
+    const at = parseAtText(content ?? '');
+    return at ? `[有人@我] ${at.text}` : '[有人@我]';
+  }
   switch (contentType) {
     case ContentType.PICTURE: return '[图片]';
     case ContentType.VOICE: return '[语音]';

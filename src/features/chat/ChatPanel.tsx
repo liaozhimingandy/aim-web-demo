@@ -106,7 +106,9 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   };
 
   return (
-    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+    // flex:1 + width:100% 让聊天区吃掉会话列表右侧的剩余宽度；
+    // 只写 height:100% 时，flex 子项的宽度由内容决定，宽屏下右侧会留白。
+    <Box sx={{ flex: 1, width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       <Box sx={{ px: 2, py: 1.25, display: 'flex', alignItems: 'center', gap: 1.25, borderBottom: '1px solid', borderColor: 'divider', minHeight: 60 }}>
         {onBack && <IconButton onClick={onBack} sx={{ display: { md: 'none' } }}><ArrowBack /></IconButton>}
         <Avatar src={faceURL} sx={{ width: 36, height: 36 }}>{displayName.slice(0, 1)}</Avatar>

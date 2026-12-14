@@ -81,6 +81,12 @@ export interface LocationContent {
   description?: string;
 }
 
+/** @ 消息（106）：content 是 JSON，正文在 text，被 @ 的人在 atUserList。 */
+export interface AtTextContent {
+  text: string;
+  atUserList?: string[];
+}
+
 /** 表情消息走 110 Custom，用 customType 区分具体形态，避免占用协议保留号。 */
 export interface StickerContent {
   customType: 'sticker';
@@ -115,6 +121,28 @@ export function parseSticker(content: string): StickerContent | undefined {
 /** 通用 JSON 对象解析，供 Custom(110) 等可扩展类型读取自定义字段。 */
 export function parseJsonObject(content: string): Record<string, unknown> | undefined {
   return parseJson<Record<string, unknown>>(content);
+}
+
+/**
+ * @ 消息解析：标准形态是 {"text":"@Local B 看这里","atUserList":["u_local_b"]}。
+ * 早期客户端把 @ 消息当纯文本发过，这里对这种历史数据直接当正文展示。
+ */
+export function parseAtText(content: string): AtTextContent | undefined {
+  const raw = decodeMessageText(content).trim();
+  if (!raw) return undefined;
+  if (!raw.startsWith('{')) return { text: raw };
+  try {
+    const value = JSON.parse(raw) as AtTextContent;
+    if (typeof value?.text !== 'string') return undefined;
+    return { text: value.text, atUserList: Array.isArray(value.atUserList) ? value.atUserList : [] };
+  } catch {
+    return undefined;
+  }
+}
+
+/** 构造 @ 消息负载，atUserList 使用 "@所有人" 时传 ["AtAllTag"]。 */
+export function buildAtTextContent(text: string, atUserList: string[] = []): string {
+  return JSON.stringify({ text, atUserList } satisfies AtTextContent);
 }
 
 /**
