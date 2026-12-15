@@ -166,11 +166,11 @@
         return loadScript(joinUrl(opts.assetBase, opts.dbBridgeFile), 'db-bridge');
       })
       .then(function () {
-        return fetch(joinUrl(opts.assetBase, opts.wasmFile));
-      })
-      .then(function (resp) {
-        if (!resp.ok) throw new Error('下载 ' + opts.wasmFile + ' 失败：HTTP ' + resp.status);
-        return resp.arrayBuffer();
+        var wasmUrl = joinUrl(opts.assetBase, opts.wasmFile);
+        return fetch(wasmUrl).then(function (resp) {
+          if (!resp.ok) throw new Error('下载 ' + wasmUrl + ' 失败：HTTP ' + resp.status + '（请确认 public/sdk 下四个文件齐全，且服务端静态目录没漏拷）');
+          return resp.arrayBuffer();
+        });
       })
       .then(function (bytes) {
         var go = new global.Go();
