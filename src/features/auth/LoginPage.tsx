@@ -100,6 +100,11 @@ export function LoginPage() {
                   ? <CircularProgress size={22} color="inherit" />
                   : mode === 'broker' ? '登录' : '用 Token 进入'}
               </Button>
+              {busy && (
+                <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>
+                  正在加载 36MB 内核并连接网关，通常 10–30 秒；超过 25 秒会自动报超时，不会一直转圈。
+                </Typography>
+              )}
             </Stack>
           </Box>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>

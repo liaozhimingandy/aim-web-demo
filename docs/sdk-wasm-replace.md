@@ -55,3 +55,7 @@ pwsh D:\temp\aim-web-demo\scripts\build-sdk-wasm.ps1 -SdkRepo D:\temp\im\workspa
 - 数据库中 `probe_a/b/c` 早期昵称被写成 `???A/???B/???C`（服务端写入侧编码问题，与 wasm 无关）。
   已把库里的昵称改回中文，但浏览器本地 IndexedDB 里的旧缓存需要清一次站点数据才会刷新。
 - 历史脏数据（`probe_spoofed`、`bypass-*`、`seqchk-*` 等测试消息）里 content 为空，气泡显示空白，属数据问题。
+- 同一 user + platformID 同时存在两条 WebSocket 连接时，服务端会踢掉旧连接（`close 3001 have old conn`），
+  被踢的内核又自动重连去踢新连接，形成踢来踢去的活锁，表现为「登录一直转圈」。
+  已在 `WasmAIMClient.sdkLogin()` 里于 login 前强制 `logout`（6s 超时）清旧连接，并给 login/logout 加硬超时（25s/8s），
+  登录超时一定会报错而不是无限等待；已超时过的一次尝试还会在核心里留残余连接，此时需刷新页面重新登录。

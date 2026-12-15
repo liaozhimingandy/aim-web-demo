@@ -161,7 +161,7 @@ export class WasmAIMClient {
 
   async login(userID: string, nickname?: string): Promise<AIMUser> {
     const resp = await axios.post<ApiResponse<{ token: string; user: AIMUser; isNew: boolean }>>(
-      `${this.options.brokerURL}/api/login`, { userID, nickname },
+      `${this.options.brokerURL}/api/login`, { userID, nickname }, { timeout: 20000 },
     );
     if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '登录失败', resp.data.errCode);
     this.token = resp.data.data.token;
@@ -173,7 +173,7 @@ export class WasmAIMClient {
 
   async register(userID: string, nickname: string, faceURL = ''): Promise<AIMUser> {
     const resp = await axios.post<ApiResponse<{ token: string; user: AIMUser }>>(
-      `${this.options.brokerURL}/api/register`, { userID, nickname, faceURL },
+      `${this.options.brokerURL}/api/register`, { userID, nickname, faceURL }, { timeout: 20000 },
     );
     if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '注册失败', resp.data.errCode);
     this.token = resp.data.data.token;
@@ -514,19 +514,27 @@ export class WasmAIMClient {
 
   private async sdkLogin(): Promise<void> {
     await this.ensureSdk();
+    // 关键：登录前先清掉可能残留在 Go 内核里的旧连接。
+    // 同一 user+platformID 同时存在两条连接时，服务端会「踢掉旧连接」，
+    // 旧连接被踢后内核自动重连又去踢新连接，形成踢来踢去的活锁，
+    // 表现为登录一直转圈、服务端日志反复出现 close 3001 have old conn。
+    await this.callWithTimeout('logout', [genOperationID()], 6000, '清理旧连接超时').catch(() => undefined);
     const wait = this.waitForConnection(20000);
+    // 连接等待可能先超时，先挂个兜底 handler，避免未处理的 rejection
+    wait.catch(() => undefined);
     this.setState('connecting');
     try {
       // 本地库若残留上一个登录用户，SDK 会认为“已登录”并返回 10102，
       // 此时先 logout 清态再重新 login（切换账号或刷新页面都会遇到）。
       try {
-        await this.goCall('login', genOperationID(), this.currentUser!.userID, this.token);
+        await this.loginWithTimeout();
       } catch (error) {
         const code = (error as { errCode?: number }).errCode;
         if (code !== 10102) throw error;
-        await this.goCall('logout', genOperationID()).catch(() => undefined);
+        // logout 在未连上 Gateway 时也可能卡住，必须加超时，否则重登路径会一直转圈
+        await this.callWithTimeout('logout', [genOperationID()], 8000, '退出登录超时').catch(() => undefined);
         await this.sdkRestartOnRepeat();
-        await this.goCall('login', genOperationID(), this.currentUser!.userID, this.token);
+        await this.loginWithTimeout();
       }
       await wait;
     } catch (error) {
@@ -536,6 +544,24 @@ export class WasmAIMClient {
       this.emit('error', this.lastError);
       throw error instanceof AIMError ? error : new AIMError(this.lastError);
     }
+  }
+
+  /**
+   * Go 侧 login 在 Gateway 不可达 / token 无效时会一直重连不返回，
+   * 这里强制加超时，保证登录页的转圈一定能结束并给出可读错误。
+   */
+  private loginWithTimeout(timeoutMs = 25000): Promise<unknown> {
+    return this.callWithTimeout('login', [genOperationID(), this.currentUser!.userID, this.token], timeoutMs, `登录超时：${timeoutMs / 1000}s 内未完成，请检查 Gateway 地址与 Token`);
+  }
+
+  /** 任意 Go 调用加硬超时，避免 Go 侧不回调导致前端永久等待 */
+  private callWithTimeout(method: string, args: unknown[], timeoutMs: number, message: string): Promise<unknown> {
+    return Promise.race([
+      this.goCall(method, ...args),
+      new Promise((_resolve, reject) => {
+        window.setTimeout(() => reject(new AIMError(message, 10003)), timeoutMs);
+      }),
+    ]);
   }
 
   /** logout 后给 SDK 一点时间清登录态，再做下一次 login，避免 10102 立即复现 */
@@ -697,6 +723,7 @@ export class WasmAIMClient {
     if (!this.token) throw new AIMError('缺少登录 token', 1001);
     const resp = await this.http.post<ApiResponse<T>>(path, body, {
       headers: { operationID: genOperationID(), token: this.token },
+      timeout: 20000,
     });
     const payload = resp.data;
     if (payload.errCode !== 0) throw new AIMError(payload.errMsg || `请求失败 (${payload.errCode})`, payload.errCode);
