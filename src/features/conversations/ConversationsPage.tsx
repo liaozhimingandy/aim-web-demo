@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Avatar, Badge, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton,
-  InputAdornment, List, ListItemButton, ListItemAvatar, ListItemText, Stack, TextField, Tooltip, Typography, Alert,
+  InputAdornment, List, ListItemAvatar, ListItemButton, ListItemText, Stack, TextField, Tooltip, Typography, Alert,
 } from '@mui/material';
 import { AddComment, Search, Refresh } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
@@ -22,7 +22,28 @@ export function ConversationsPage() {
   const [newOpen, setNewOpen] = useState(false);
   const [newPeer, setNewPeer] = useState('');
   const [newError, setNewError] = useState('');
+  const [respondError, setRespondError] = useState('');
+  const qc = useQueryClient();
   const conversations = useQuery({ queryKey: ['conversations'], queryFn: () => aimClient.getConversations(), refetchInterval: 30000 });
+  // 陌生人消息请求：只有“允许陌生人消息请求”策略下才会有，单独展示，避免和正常会话混淆
+  const strangerRequests = useQuery({
+    queryKey: ['stranger-requests'],
+    queryFn: () => aimClient.getStrangerMsgRequests([1]),
+    refetchInterval: 30000,
+    retry: false,
+  });
+  const pendingRequests = strangerRequests.data ?? [];
+
+  const respondRequest = async (fromUserID: string, handleResult: number) => {
+    setRespondError('');
+    try {
+      await aimClient.respondStrangerMsgRequest(fromUserID, handleResult);
+      await strangerRequests.refetch();
+      qc.invalidateQueries({ queryKey: ['conversations'] });
+    } catch (error) {
+      setRespondError(error instanceof Error ? error.message : '处理陌生人消息请求失败');
+    }
+  };
 
   const list = useMemo(() => (conversations.data ?? []).filter((c) => !filter || (c.displayName || '').toLowerCase().includes(filter.toLowerCase())), [conversations.data, filter]);
   const active = list.find((c) => c.conversationID === activeID) || (activeID ? undefined : undefined);
@@ -50,6 +71,28 @@ export function ConversationsPage() {
           </Stack>
           <TextField size="small" fullWidth placeholder="搜索会话" value={filter} onChange={(e) => setFilter(e.target.value)} slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }} />
         </Box>
+        {strangerRequests.isError && (
+          <Alert severity="warning" sx={{ m: 1 }}>
+            陌生人消息请求读取失败：{strangerRequests.error instanceof Error ? strangerRequests.error.message : '未知错误'}
+          </Alert>
+        )}
+        {pendingRequests.length > 0 && (
+          <Box sx={{ p: 1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'action.hover' }}>
+            <Typography variant="caption" color="text.secondary">陌生人消息请求（{pendingRequests.length}）</Typography>
+            {pendingRequests.map((r) => (
+              <Stack key={r.fromUserID} spacing={0.5} sx={{ py: 0.75 }}>
+                <Typography variant="body2" noWrap>{r.fromUserID} 请求与你聊天</Typography>
+                {r.reqMsg && <Typography variant="caption" color="text.secondary" noWrap>{r.reqMsg}</Typography>}
+                <Stack direction="row" spacing={0.75}>
+                  <Button size="small" variant="contained" onClick={() => respondRequest(r.fromUserID, 1)}>接受</Button>
+                  <Button size="small" color="inherit" onClick={() => respondRequest(r.fromUserID, 2)}>拒绝</Button>
+                  <Button size="small" color="error" onClick={() => respondRequest(r.fromUserID, 3)}>屏蔽</Button>
+                </Stack>
+              </Stack>
+            ))}
+            {respondError && <Alert severity="error">{respondError}</Alert>}
+          </Box>
+        )}
         {conversations.isError && <Alert severity="error" sx={{ m: 1 }} action={<Button onClick={() => conversations.refetch()}>重试</Button>}>{conversations.error instanceof Error ? conversations.error.message : '会话加载失败'}</Alert>}
         {conversations.isLoading ? <Box sx={{ p: 3, textAlign: 'center' }}><CircularProgress size={26} /></Box> : (
           <List sx={{ overflowY: 'auto', flexGrow: 1, p: 0.75 }}>

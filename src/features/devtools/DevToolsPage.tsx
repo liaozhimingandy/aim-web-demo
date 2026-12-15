@@ -27,13 +27,30 @@ export function DevToolsPage() {
   const addRecord = (r: RecordItem) => setRecords((prev) => [r, ...prev]);
   const testHealth = async () => {
     setHealth('检查中...');
+    const started = performance.now();
+    const url = `${aimClient.brokerURL}/api/health`;
     try {
-      const res = await fetch(`${aimClient.brokerURL}/api/health`);
-      const json = await res.json();
-      const ok = json?.data?.ok;
-      setHealth(ok ? `Broker 正常 · API ${json.data.api}` : `异常: ${json.errMsg}`);
-      addRecord({ name: 'Broker/API 健康检查', passed: ok ? 1 : 0, failed: ok ? 0 : 1, at: new Date().toISOString(), detail: JSON.stringify(json) });
-    } catch (e) { setHealth(e instanceof Error ? e.message : '失败'); }
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      // 先按文本读：代理未启动 / 404 / 网关错误时响应体可能是空的或 HTML，
+      // 直接 res.json() 会抛 “Unexpected end of JSON input”，掩盖真实原因。
+      const raw = await res.text();
+      let json: { errCode?: number; errMsg?: string; data?: { ok?: boolean; api?: string } } | undefined;
+      if (raw) { try { json = JSON.parse(raw); } catch { json = undefined; } }
+      const ok = Boolean(res.ok && json?.data?.ok);
+      const reason = ok
+        ? ''
+        : `HTTP ${res.status}${json?.errMsg ? ` · ${json.errMsg}` : ''}${raw ? ` · ${raw.slice(0, 120)}` : ' · 空响应，通常是 broker 未启动或 /broker 未配置代理'}`;
+      setHealth(ok ? `Broker 正常 · API ${json?.data?.api}` : `异常：${reason}`);
+      addRecord({
+        name: 'Broker/API 健康检查', passed: ok ? 1 : 0, failed: ok ? 0 : 1,
+        at: new Date().toISOString(), durationMs: Math.round(performance.now() - started),
+        detail: `${url}\nHTTP ${res.status}${json ? `\n${JSON.stringify(json)}` : `\n${raw.slice(0, 400) || '(空响应)'}`}`,
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '失败';
+      setHealth(`异常：${message}`);
+      addRecord({ name: 'Broker/API 健康检查', passed: 0, failed: 1, at: new Date().toISOString(), durationMs: Math.round(performance.now() - started), detail: `${url}\n${message}` });
+    }
   };
   const runMessageTest = async () => {
     if (!user) return; setRunning(true); setError('');

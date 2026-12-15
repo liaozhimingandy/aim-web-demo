@@ -3,7 +3,7 @@ import { PLATFORM_ID } from '../../config';
 import { loadEndpoints, type AIMEndpoints } from './endpoints';
 import type {
   AIMClientOptions, AIMEventMap, AIMUser, ConnectionState, Conversation, Friend, FriendRequest,
-  GroupInfo, GroupMember, MessageData, UploadResult,
+  GroupInfo, GroupMember, MessageData, StrangerMsgRequest, UploadResult,
 } from '../../types/aim';
 import { bytesToBase64, decodePush, decodeSendResp, encodeMessageText, encodeWireMessage } from './protocol';
 import { conversationPeer } from '../../utils/conversation';
@@ -221,6 +221,14 @@ export class AIMClient {
     return this.currentUser;
   }
 
+  /** 只清本地会话（服务端 token 已失效时用，避免再打服务端） */
+  clearSession(): void {
+    this.token = '';
+    this.currentUser = null;
+    localStorage.removeItem('aim.session');
+    this.setState('disconnected');
+  }
+
   async logout(): Promise<void> {
     this.manualClose = true;
     this.stopHeartbeat();
@@ -337,6 +345,29 @@ export class AIMClient {
     if (!groupIDs.length) return [];
     const data = await this.request<{ groupInfos?: GroupInfo[] }>('/group/get_groups_info', { groupIDs });
     return data.groupInfos ?? [];
+  }
+
+  // 陌生人消息策略：运行时由 WasmAIMClient 实现，这里只提供类型占位（前端永远走 wasm）
+  async getStrangerMsgPolicy(): Promise<number> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    const data = await this.request<{ policy?: number }>('/privacy/get_stranger_msg_policy', { userID: this.currentUser.userID });
+    return Number(data.policy ?? 1);
+  }
+
+  async setStrangerMsgPolicy(policy: number): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/privacy/set_stranger_msg_policy', { userID: this.currentUser.userID, policy });
+  }
+
+  async getStrangerMsgRequests(statuses: number[] = [1]): Promise<StrangerMsgRequest[]> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    const data = await this.request<{ requests?: StrangerMsgRequest[] }>('/privacy/get_stranger_msg_requests', { userID: this.currentUser.userID, statuses });
+    return data.requests ?? [];
+  }
+
+  async respondStrangerMsgRequest(fromUserID: string, handleResult: number): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/privacy/respond_stranger_msg_request', { userID: this.currentUser.userID, fromUserID, handleResult });
   }
 
   async getFriends(): Promise<Friend[]> {

@@ -57,5 +57,6 @@ pwsh D:\temp\aim-web-demo\scripts\build-sdk-wasm.ps1 -SdkRepo D:\temp\im\workspa
 - 历史脏数据（`probe_spoofed`、`bypass-*`、`seqchk-*` 等测试消息）里 content 为空，气泡显示空白，属数据问题。
 - 同一 user + platformID 同时存在两条 WebSocket 连接时，服务端会踢掉旧连接（`close 3001 have old conn`），
   被踢的内核又自动重连去踢新连接，形成踢来踢去的活锁，表现为「登录一直转圈」。
-  已在 `WasmAIMClient.sdkLogin()` 里于 login 前强制 `logout`（6s 超时）清旧连接，并给 login/logout 加硬超时（25s/8s），
-  登录超时一定会报错而不是无限等待；已超时过的一次尝试还会在核心里留残余连接，此时需刷新页面重新登录。
+  因此登录加了两道保护：login 25s、logout 8s 硬超时（超时一定报错，不会无限等待）；
+  登录超时的那一次尝试会在内核里留下悬空连接，此时同一账号再点登录仍会被互踢，需要刷新页面换一个新内核再登录。
+  注意不要「登录前无条件 logout」：logout 会让服务端作废当前 token，随后用同一个 token 再登录会报 `1507 TokenNotExist`。

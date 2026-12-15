@@ -63,6 +63,16 @@ export interface FriendRequest {
   handleResult?: number;
 }
 
+/** 陌生人消息请求（服务端 privacy 表返回结构） */
+export interface StrangerMsgRequest {
+  fromUserID: string;
+  toUserID?: string;
+  reqMsg?: string;
+  status?: number;
+  handleResult?: number;
+  createTime?: number;
+}
+
 export interface GroupInfo {
   groupID: string;
   groupName: string;
@@ -96,6 +106,8 @@ export interface AIMEventMap {
   kick: string;
   error: string;
   conversation: Conversation;
+  /** 内核任意事件的时间戳，用于诊断页展示「最近心跳」 */
+  heartbeat: number;
 }
 
 export interface AIMClientOptions {

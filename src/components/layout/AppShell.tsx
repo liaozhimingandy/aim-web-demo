@@ -37,9 +37,11 @@ export function AppShell() {
 
   useEffect(() => {
     const offConn = aimClient.subscribeEvents('connection', (state) => { setConnection(state); setDiagnostics({ lastHeartbeatAt: aimClient.lastHeartbeatAt, lastError: aimClient.lastError }); });
+    const offBeat = aimClient.subscribeEvents('heartbeat', (at) => { setDiagnostics({ lastHeartbeatAt: at }); });
     const offErr = aimClient.subscribeEvents('error', (message) => { setToast(message); setDiagnostics({ lastError: message }); });
-    const offKick = aimClient.subscribeEvents('kick', (message) => { setToast(message); aimClient.logout(); navigate('/login'); });
-    return () => { offConn(); offErr(); offKick(); };
+    // 被踢下线时只清本地会话：token 本身仍可能有效，调用 logout 会把服务端 token 一并作废，导致再用同一 token 登录报 1507
+    const offKick = aimClient.subscribeEvents('kick', (message) => { setToast(message); aimClient.clearSession(); navigate('/login'); });
+    return () => { offConn(); offBeat(); offErr(); offKick(); };
   }, [navigate, setConnection, setDiagnostics]);
 
   useEffect(() => {

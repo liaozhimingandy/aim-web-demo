@@ -7,7 +7,7 @@ import { conversationPeer } from '../../utils/conversation';
 import { bindEventCallback, loadWasmSdk, unwrapGoResult, type GoSdkEvent } from './sdk';
 import type {
   AIMClientOptions, AIMEventMap, AIMUser, ConnectionState, Conversation, Friend, FriendRequest,
-  GroupInfo, GroupMember, MessageData, UploadResult,
+  GroupInfo, GroupMember, MessageData, StrangerMsgRequest, UploadResult,
 } from '../../types/aim';
 
 interface ApiResponse<T> { errCode: number; errMsg: string; errDlt?: string; data: T }
@@ -218,6 +218,15 @@ export class WasmAIMClient {
     return this.currentUser;
   }
 
+  /** 只清本地会话，不调用服务端 logout（服务端 token 已失效时用） */
+  clearSession(): void {
+    this.token = '';
+    this.currentUser = null;
+    this.historyCursor.clear();
+    localStorage.removeItem('aim.session');
+    this.setState('disconnected');
+  }
+
   async logout(): Promise<void> {
     if (this.sdkReady) {
       try { await this.goCall('logout', genOperationID()); } catch { /* 退出失败不影响本地清态 */ }
@@ -323,6 +332,37 @@ export class WasmAIMClient {
     if (!groupIDs.length) return [];
     const data = await this.request<{ groupInfos?: GroupInfo[] }>('/group/get_groups_info', { groupIDs });
     return data.groupInfos ?? [];
+  }
+
+  /** 自己的陌生人消息策略：0 仅好友 / 1 允许陌生人消息请求 / 2 所有人 */
+  async getStrangerMsgPolicy(): Promise<number> {
+    const raw = await this.goCall<number | string>('GetStrangerMsgPolicy', genOperationID());
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : 1;
+  }
+
+  async setStrangerMsgPolicy(policy: number): Promise<void> {
+    await this.goCall('SetStrangerMsgPolicy', genOperationID(), policy);
+  }
+
+  /** statuses：1 待处理（默认） */
+  async getStrangerMsgRequests(statuses: number[] = [1]): Promise<StrangerMsgRequest[]> {
+    const raw = await this.goCall<string>('GetStrangerMsgRequests', genOperationID(), JSON.stringify({ statuses }));
+    // SDK 直接返回 StrangerMsgRequestInfo 数组；兼容被包成 {requests:[...]} 的形态
+    const parsed = parseJson<StrangerMsgRequest[] | { requests?: StrangerMsgRequest[] }>(raw);
+    const list = Array.isArray(parsed) ? parsed : (parsed?.requests ?? []);
+    return list.map((item) => ({
+      fromUserID: String(item.fromUserID ?? ''),
+      toUserID: item.toUserID ? String(item.toUserID) : undefined,
+      status: Number(item.status ?? item.handleResult ?? 1),
+      handleResult: item.handleResult,
+      createTime: Number(item.createTime ?? 0),
+    })).filter((item) => item.fromUserID);
+  }
+
+  /** handleResult：1 接受 / 2 拒绝 / 3 屏蔽 */
+  async respondStrangerMsgRequest(fromUserID: string, handleResult: number): Promise<void> {
+    await this.goCall('RespondStrangerMsgRequest', genOperationID(), JSON.stringify({ fromUserID, handleResult }));
   }
 
   async updateProfile(patch: { nickname?: string; faceURL?: string }): Promise<void> {
@@ -514,11 +554,6 @@ export class WasmAIMClient {
 
   private async sdkLogin(): Promise<void> {
     await this.ensureSdk();
-    // 关键：登录前先清掉可能残留在 Go 内核里的旧连接。
-    // 同一 user+platformID 同时存在两条连接时，服务端会「踢掉旧连接」，
-    // 旧连接被踢后内核自动重连又去踢新连接，形成踢来踢去的活锁，
-    // 表现为登录一直转圈、服务端日志反复出现 close 3001 have old conn。
-    await this.callWithTimeout('logout', [genOperationID()], 6000, '清理旧连接超时').catch(() => undefined);
     const wait = this.waitForConnection(20000);
     // 连接等待可能先超时，先挂个兜底 handler，避免未处理的 rejection
     wait.catch(() => undefined);
@@ -539,7 +574,16 @@ export class WasmAIMClient {
       await wait;
     } catch (error) {
       this.connectionWaiters.length = 0;
-      this.lastError = describeError(error);
+      const code = (error as { errCode?: number }).errCode;
+      // 1507：服务端 token 记录已被注销（例如同一 token 登出过），必须重新签 token
+      if (code === 1507) {
+        this.lastError = 'Token 已失效（服务端已注销或已过期），请重新用 Broker 登录获取新 token';
+      } else if (code === 10003) {
+        // 超时的这一次尝试会在内核里留下悬空连接，同账号再登会被服务端互踢，只能换新内核
+        this.lastError = `${describeError(error)}；请刷新页面后重试`;
+      } else {
+        this.lastError = describeError(error);
+      }
       this.setState('error');
       this.emit('error', this.lastError);
       throw error instanceof AIMError ? error : new AIMError(this.lastError);
@@ -591,6 +635,9 @@ export class WasmAIMClient {
   private onSdkEvent(payloadJson: string): void {
     let event: GoSdkEvent;
     try { event = JSON.parse(payloadJson) as GoSdkEvent; } catch { return; }
+    // 任何内核事件都说明链路还活着，用它刷新「最近心跳」，避免诊断页永远显示“等待中”
+    this.lastHeartbeatAt = Date.now();
+    this.emit('heartbeat', this.lastHeartbeatAt);
     switch (event.event) {
       case 'OnConnecting':
         this.setState('connecting');

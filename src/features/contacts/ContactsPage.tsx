@@ -23,6 +23,8 @@ export function ContactsPage() {
   const [busy, setBusy] = useState(false);
   const friends = useQuery({ queryKey: ['friends'], queryFn: () => aimClient.getFriends() });
   const requests = useQuery({ queryKey: ['friend-requests'], queryFn: () => aimClient.getFriendRequests() });
+  // 服务端会把已处理的申请一起返回，这里只保留待处理的，避免“角标有 1 条但列表里没有按钮”
+  const pendingRequests = (requests.data ?? []).filter((r) => (r.handleResult ?? 0) === 0);
 
   const doSearch = async () => {
     setBusy(true); setSearchError(''); setSearchResult(null);
@@ -46,7 +48,7 @@ export function ContactsPage() {
         <Button variant="contained" startIcon={<PersonAdd />} onClick={() => setSearchOpen(true)}>添加好友</Button>
       </Box>
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ px: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
-        <Tab label={`好友 ${friends.data?.length ?? 0}`} /><Tab label={`好友申请 ${requests.data?.length ?? 0}`} />
+        <Tab label={`好友 ${friends.data?.length ?? 0}`} /><Tab label={`好友申请 ${pendingRequests.length}`} />
       </Tabs>
       {friends.isError && <Alert severity="error" sx={{ m: 2 }}>{friends.error instanceof Error ? friends.error.message : '好友加载失败'}</Alert>}
       <Box sx={{ flexGrow: 1, overflowY: 'auto' }}>
@@ -64,7 +66,7 @@ export function ContactsPage() {
         ))}
         {tab === 1 && (requests.isLoading ? <Box sx={{ p: 4, textAlign: 'center' }}><CircularProgress /></Box> : (
           <List sx={{ maxWidth: 760, mx: 'auto', p: 1 }}>
-            {(requests.data ?? []).map((r, idx) => (
+            {(requests.data ?? []).filter((r) => (r.handleResult ?? 1) === 0).map((r, idx) => (
               // 申请条目本身不需要点击，按钮不能嵌在 ListItemButton 里（会点击无效）
               <ListItem key={`${r.fromUserID}-${idx}`} sx={{ borderRadius: 2, gap: 1, border: '1px solid', borderColor: 'divider', mb: 0.5 }}>
                 <ListItemAvatar><Avatar>{r.fromUserID.slice(0, 1)}</Avatar></ListItemAvatar>
@@ -78,7 +80,7 @@ export function ContactsPage() {
                 )}
               </ListItem>
             ))}
-            {!requests.isLoading && (requests.data ?? []).length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 10 }}>暂无好友申请</Typography>}
+            {!requests.isLoading && pendingRequests.length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 10 }}>暂无待处理的好友申请</Typography>}
           </List>
         ))}
       </Box>

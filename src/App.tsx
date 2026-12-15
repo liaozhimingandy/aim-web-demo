@@ -15,7 +15,18 @@ function Bootstrap() {
       const user = aimClient.getCurrentUser();
       if (!user) { setReady(true); return; }
       setUser(user);
-      try { await aimClient.connect(); } catch { setConnection('disconnected'); }
+      try {
+        await aimClient.connect();
+      } catch (error) {
+        const code = (error as { errCode?: number }).errCode;
+        // token 被服务端注销（换 token / 后台重置）时，本地会话已无用，直接回登录页重新登
+        if (code === 1507) {
+          aimClient.clearSession();
+          setUser(null);
+        } else {
+          setConnection('disconnected');
+        }
+      }
       setReady(true);
     });
     const off = aimClient.subscribeEvents('connection', setConnection);
