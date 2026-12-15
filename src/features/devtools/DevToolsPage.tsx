@@ -4,7 +4,7 @@ import {
   TableContainer, TableRow, TextField, Typography,
 } from '@mui/material';
 import { Download, PlayArrow, Refresh, WifiOff } from '@mui/icons-material';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
 

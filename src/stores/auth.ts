@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { AIMUser } from '../types/aim';
-import { aimClient } from '../services/aim-client/AIMClient';
+import { aimClient } from '../services/aim/client';
 interface AuthState { user: AIMUser | null; ready: boolean; setUser: (u: AIMUser | null) => void; setReady: (v: boolean) => void; restore: () => void; }
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,

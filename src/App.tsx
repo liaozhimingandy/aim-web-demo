@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter } from 'react-router-dom';
 import { AppProviders } from './app/providers';
 import { AppRouter } from './app/router';
-import { aimClient } from './services/aim-client/AIMClient';
+import { aimClient } from './services/aim/client';
 import { useAuthStore } from './stores/auth';
 import { useRuntimeStore } from './stores/runtime';
 

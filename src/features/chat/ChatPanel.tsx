@@ -5,7 +5,7 @@ import {
 import { AttachFile, ImageOutlined, Send, ArrowBack } from '@mui/icons-material';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Conversation, MessageData, UploadResult } from '../../types/aim';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { MessageBubble } from '../../components/message/MessageBubble';
 import { conversationPeer, directConversationID, groupConversationID } from '../../utils/conversation';

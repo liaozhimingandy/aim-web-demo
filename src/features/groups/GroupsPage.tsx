@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import { GroupAdd, Logout } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { groupConversationID } from '../../utils/conversation';
 import type { GroupInfo } from '../../types/aim';
 

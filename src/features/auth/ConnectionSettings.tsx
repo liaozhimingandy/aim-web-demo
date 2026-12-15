@@ -3,7 +3,7 @@ import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Snackbar, Stack, TextField, Typography,
 } from '@mui/material';
 import { SettingsOutlined } from '@mui/icons-material';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { DEFAULT_ENDPOINTS, LOCAL_ENDPOINTS, normalizeEndpoints, saveEndpoints, type AIMEndpoints } from '../../services/aim-client/endpoints';
 
 export function ConnectionSettings() {

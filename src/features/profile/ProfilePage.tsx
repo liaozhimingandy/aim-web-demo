@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Alert, Avatar, Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
 

@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import { AddComment, Search, Refresh } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { ChatPanel } from '../chat/ChatPanel';
 import { directConversationID } from '../../utils/conversation';

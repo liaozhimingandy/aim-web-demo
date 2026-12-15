@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import { PersonAdd, Search, ChatBubbleOutlined, Check, Close } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { directConversationID } from '../../utils/conversation';
 import type { AIMUser } from '../../types/aim';

@@ -3,7 +3,7 @@ import {
   Alert, Box, Button, CircularProgress, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { Link, useNavigate } from 'react-router-dom';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { ConnectionSettings } from './ConnectionSettings';
 

@@ -1,6 +1,6 @@
 import { Box, Button, Divider, List, ListItem, ListItemText, Paper, Switch, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient } from '../../services/aim/client';
 import { useUiStore } from '../../stores/ui';
 import { APP_NAME, APP_VERSION, AIM_ENV, ENABLE_DEVTOOLS } from '../../config';
 

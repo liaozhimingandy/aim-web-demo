@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 import { ChatBubbleOutlined, GroupOutlined, PeopleOutlined, PersonOutlined, SettingsOutlined, DarkModeOutlined, LightModeOutlined, Menu as MenuIcon, Logout, BugReport, Wifi, WifiOff } from '@mui/icons-material';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { aimClient } from '../../services/aim-client/AIMClient';
+import { aimClient, AIM_TRANSPORT_LABEL } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
 import { useUiStore } from '../../stores/ui';
@@ -74,6 +74,7 @@ export function AppShell() {
           <Tooltip title="账号菜单"><IconButton size="small" onClick={(e) => setAnchor(e.currentTarget)}><SettingsOutlined fontSize="small" /></IconButton></Tooltip>
         </Box>
         <Button fullWidth size="small" startIcon={connected ? <Wifi /> : <WifiOff />} color={connected ? 'success' : 'inherit'} onClick={() => navigate('/dev-tools')} sx={{ justifyContent: 'flex-start' }}>{connection}</Button>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75, textAlign: 'center' }}>内核：{AIM_TRANSPORT_LABEL}</Typography>
       </Box>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
         <MenuItem onClick={() => { setAnchor(null); navigate('/app/profile'); }}>个人资料</MenuItem>

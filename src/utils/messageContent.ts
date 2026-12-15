@@ -151,7 +151,13 @@ export function buildAtTextContent(text: string, atUserList: string[] = []): str
  * 服务端只负责原样存字节，所以兜底只能放在客户端。
  */
 export function decodeTextContent(content: string): string {
-  return normalizeTextPayload(decodeMessageText(content));
+  if (!content) return '';
+  // Go SDK / 新版发送端：content 已经是 {"content":"..."} 形态，无需 base64 解码
+  const direct = normalizeTextPayload(content);
+  if (direct !== content) return direct;
+  const decoded = decodeMessageText(content);
+  if (!decoded) return content;
+  return normalizeTextPayload(decoded) || decoded;
 }
 
 /** 已经是明文文本时（例如会话列表的 msgInfo.content）只做脏数据解包，不再尝试 base64 解码。 */
