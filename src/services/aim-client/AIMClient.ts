@@ -42,6 +42,22 @@ export class AIMError extends Error {
 const genOperationID = () => `aim-web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const genClientMsgID = () => `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
 
+/** 服务端 constant.SingleChatType */
+const SESSION_SINGLE = 1;
+/** 服务端 constant.ReadGroupChatType。注意 2 是 WriteGroupChatType，SendMsg 会返回 unknown sessionType */
+const SESSION_GROUP = 3;
+/** 建群时服务端只接受普通群（2） */
+const GROUP_TYPE_NORMAL = 2;
+
+/** proto 里部分字段首字母大写（如 MsgInfo.LatestMsgRecvTime、Resp.FriendRequests），这里做大小写兼容 */
+const pick = <T,>(obj: Record<string, unknown> | undefined, ...keys: string[]): T | undefined => {
+  if (!obj) return undefined;
+  for (const key of keys) {
+    if (obj[key] !== undefined && obj[key] !== null) return obj[key] as T;
+  }
+  return undefined;
+};
+
 export class AIMClient {
   private options: AIMClientOptions;
   private readonly http: AxiosInstance;
@@ -248,13 +264,25 @@ export class AIMClient {
 
   async getConversations(): Promise<Conversation[]> {
     if (!this.currentUser) return [];
-    const data = await this.request<{ conversationElems?: Conversation[] }>('/conversation/get_sorted_conversation_list', {
-      userID: this.currentUser.userID, pagination: { pageNumber: 1, showNumber: 100 },
-    });
+    let data: { conversationElems?: Conversation[] };
+    try {
+      data = await this.request<{ conversationElems?: Conversation[] }>('/conversation/get_sorted_conversation_list', {
+        userID: this.currentUser.userID, pagination: { pageNumber: 1, showNumber: 100 },
+      });
+    } catch (error) {
+      // 老服务端在"没有任何会话"时返回 1004 RecordNotFound，按空列表处理，别让页面报错
+      if (error instanceof AIMError && error.code === 1004) return [];
+      throw error;
+    }
     const list = data.conversationElems ?? [];
     const userIDs = new Set<string>();
     const groupIDs = new Set<string>();
     for (const c of list) {
+      // 服务端 MsgInfo 的时间字段是首字母大写的 LatestMsgRecvTime，统一成小驼峰给页面用
+      if (c.msgInfo) {
+        const recvTime = pick<number>(c.msgInfo as unknown as Record<string, unknown>, 'latestMsgRecvTime', 'LatestMsgRecvTime');
+        if (recvTime !== undefined) c.msgInfo.latestMsgRecvTime = recvTime;
+      }
       if (c.conversationID.startsWith('si_')) {
         const other = conversationPeer(c.conversationID, this.currentUser.userID);
         if (other) userIDs.add(other);
@@ -326,10 +354,12 @@ export class AIMClient {
 
   async getFriendRequests(): Promise<FriendRequest[]> {
     if (!this.currentUser) return [];
-    const data = await this.request<{ friendRequests?: FriendRequest[] }>('/friend/get_self_friend_apply_list', {
+    // get_friend_apply_list 是"别人发给我的申请"（ApplyTo）；
+    // get_self_friend_apply_list 是"我发出去的申请"（ApplyFrom），不能用来渲染待处理列表。
+    const data = await this.request<Record<string, unknown>>('/friend/get_friend_apply_list', {
       userID: this.currentUser.userID, pagination: { pageNumber: 1, showNumber: 100 },
     });
-    return data.friendRequests ?? [];
+    return pick<FriendRequest[]>(data, 'friendRequests', 'FriendRequests') ?? [];
   }
 
   async addFriend(toUserID: string, reqMsg = '你好，我想加你为好友'): Promise<void> {
@@ -350,7 +380,8 @@ export class AIMClient {
   async createGroup(groupName: string, memberUserIDs: string[]): Promise<GroupInfo> {
     if (!this.currentUser) throw new AIMError('未登录');
     const data = await this.request<{ groupInfo?: GroupInfo }>('/group/create_group', {
-      ownerUserID: this.currentUser.userID, memberUserIDs, groupInfo: { groupName },
+      ownerUserID: this.currentUser.userID, memberUserIDs,
+      groupInfo: { groupName, groupType: GROUP_TYPE_NORMAL },
     });
     return data.groupInfo ?? { groupID: '', groupName, faceURL: '', ownerUserID: this.currentUser.userID, memberCount: memberUserIDs.length + 1 };
   }
@@ -381,7 +412,8 @@ export class AIMClient {
   }
 
   async setGroupName(groupID: string, groupName: string): Promise<void> {
-    await this.request('/group/set_group_info', { groupID, groupInfo: { groupName } });
+    // 服务端入参是 groupInfoForSet，不是 groupInfo；字段名错了会返回 "GroupInfoForSets is empty"
+    await this.request('/group/set_group_info', { groupInfoForSet: { groupID, groupName } });
   }
 
   async sendMessage(input: {
@@ -397,7 +429,7 @@ export class AIMClient {
     const message: MessageData = {
       clientMsgID, sendID: this.currentUser.userID, recvID: input.recvID, groupID: input.groupID,
       senderNickname: this.currentUser.nickname, senderFaceURL: this.currentUser.faceURL,
-      sessionType: isGroup ? 2 : 1, contentType, content: bytesToBase64(contentBytes),
+      sessionType: isGroup ? SESSION_GROUP : SESSION_SINGLE, contentType, content: bytesToBase64(contentBytes),
       sendTime: Date.now(), status: 'sending',
     };
     const msgIncr = `send-${clientMsgID}`;

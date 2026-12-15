@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Avatar, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, List,
+  Alert, Avatar, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, List, ListItem,
   ListItemAvatar, ListItemButton, ListItemText, Stack, TextField, Typography,
 } from '@mui/material';
 import { GroupAdd, Logout } from '@mui/icons-material';
@@ -44,11 +44,14 @@ export function GroupsPage() {
         {groups.isLoading ? <Box sx={{ textAlign: 'center', py: 6 }}><CircularProgress /></Box> : (
           <List>
             {(groups.data ?? []).map((g) => (
-              <ListItemButton key={g.groupID} sx={{ borderRadius: 2, mb: 0.5, border: '1px solid', borderColor: 'divider' }} onClick={() => setDetail(g)}>
-                <ListItemAvatar><Avatar src={g.faceURL}>{g.groupName?.slice(0, 1) || 'G'}</Avatar></ListItemAvatar>
-                <ListItemText primary={g.groupName || g.groupID} secondary={`${g.groupID} · ${g.memberCount || 0} 位成员`} />
-                <Button size="small" onClick={(e) => { e.stopPropagation(); openChat(g.groupID); }}>进入群聊</Button>
-              </ListItemButton>
+              // 按钮不能嵌在 ListItemButton 里（<button> 内嵌 <button> 点击会被拦截），拆成并列结构
+              <ListItem key={g.groupID} disablePadding sx={{ borderRadius: 2, mb: 0.5, border: '1px solid', borderColor: 'divider', pr: 1 }}>
+                <ListItemButton onClick={() => setDetail(g)} sx={{ borderRadius: 2 }}>
+                  <ListItemAvatar><Avatar src={g.faceURL}>{g.groupName?.slice(0, 1) || 'G'}</Avatar></ListItemAvatar>
+                  <ListItemText primary={g.groupName || g.groupID} secondary={`${g.groupID} · ${g.memberCount || 0} 位成员`} />
+                </ListItemButton>
+                <Button size="small" onClick={() => openChat(g.groupID)}>进入群聊</Button>
+              </ListItem>
             ))}
             {!groups.isLoading && (groups.data ?? []).length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 10 }}>还没有群组，点击右上角创建</Typography>}
           </List>
@@ -66,7 +69,7 @@ export function GroupsPage() {
             <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}><Avatar src={detail.faceURL} sx={{ width: 56, height: 56 }}>{detail.groupName?.slice(0, 1)}</Avatar><Box><Typography variant="h6">{detail.groupName}</Typography><Typography variant="caption" color="text.secondary">{detail.groupID} · 群主 {detail.ownerUserID}</Typography></Box></Stack>
             <Divider />
             <Typography style={{ fontWeight: 600 }}>群成员 {members.data?.length ?? detail.memberCount}</Typography>
-            {(members.data ?? []).map((m) => <Stack key={m.userID} direction="row" spacing={1.5} sx={{ alignItems: 'center' }}><Avatar src={m.faceURL} sx={{ width: 30, height: 30 }}>{m.nickname?.slice(0, 1)}</Avatar><Typography variant="body2" sx={{ flexGrow: 1 }}>{m.nickname || m.userID}</Typography><Typography variant="caption" color="text.secondary">{m.roleLevel === 1 ? '群主' : m.roleLevel === 2 ? '管理员' : '成员'}</Typography></Stack>)}
+            {(members.data ?? []).map((m) => <Stack key={m.userID} direction="row" spacing={1.5} sx={{ alignItems: 'center' }}><Avatar src={m.faceURL} sx={{ width: 30, height: 30 }}>{m.nickname?.slice(0, 1)}</Avatar><Typography variant="body2" sx={{ flexGrow: 1 }}>{m.nickname || m.userID}</Typography><Typography variant="caption" color="text.secondary">{m.roleLevel === 100 ? '群主' : m.roleLevel === 60 ? '管理员' : '成员'}</Typography></Stack>)}
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>}
         </DialogContent>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Avatar, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, List,
+  Alert, Avatar, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, List, ListItem,
   ListItemAvatar, ListItemButton, ListItemText, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import { PersonAdd, Search, ChatBubbleOutlined, Check, Close } from '@mui/icons-material';
@@ -65,11 +65,18 @@ export function ContactsPage() {
         {tab === 1 && (requests.isLoading ? <Box sx={{ p: 4, textAlign: 'center' }}><CircularProgress /></Box> : (
           <List sx={{ maxWidth: 760, mx: 'auto', p: 1 }}>
             {(requests.data ?? []).map((r, idx) => (
-              <ListItemButton key={`${r.fromUserID}-${idx}`} sx={{ borderRadius: 2, gap: 1 }}>
+              // 申请条目本身不需要点击，按钮不能嵌在 ListItemButton 里（会点击无效）
+              <ListItem key={`${r.fromUserID}-${idx}`} sx={{ borderRadius: 2, gap: 1, border: '1px solid', borderColor: 'divider', mb: 0.5 }}>
                 <ListItemAvatar><Avatar>{r.fromUserID.slice(0, 1)}</Avatar></ListItemAvatar>
                 <ListItemText primary={`${r.fromUserID} 请求添加好友`} secondary={r.reqMsg || '无附言'} />
-                {r.handleResult === 0 && <><Button size="small" startIcon={<Check />} onClick={() => respond(r.fromUserID, true)}>接受</Button><Button size="small" color="inherit" startIcon={<Close />} onClick={() => respond(r.fromUserID, false)}>拒绝</Button></>}
-              </ListItemButton>
+                {/* 服务端未处理时不返回 handleResult 字段，缺省即待处理 */}
+                {(r.handleResult ?? 0) === 0 && (
+                  <Stack direction="row" spacing={1}>
+                    <Button size="small" variant="contained" startIcon={<Check />} onClick={() => respond(r.fromUserID, true)}>接受</Button>
+                    <Button size="small" color="inherit" startIcon={<Close />} onClick={() => respond(r.fromUserID, false)}>拒绝</Button>
+                  </Stack>
+                )}
+              </ListItem>
             ))}
             {!requests.isLoading && (requests.data ?? []).length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 10 }}>暂无好友申请</Typography>}
           </List>

@@ -72,7 +72,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     const clientMsgID = `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
     const temp: MessageData = {
       clientMsgID, sendID: me.userID, recvID: isGroup ? undefined : otherID, groupID: isGroup ? groupID : undefined,
-      senderNickname: me.nickname, senderFaceURL: me.faceURL, sessionType: isGroup ? 2 : 1, contentType,
+      senderNickname: me.nickname, senderFaceURL: me.faceURL, sessionType: isGroup ? 3 : 1, contentType,
       content: btoa(unescape(encodeURIComponent(payloadText))), sendTime: Date.now(), status: 'sending',
     };
     setMessages((prev) => mergeMessage(prev, temp));
