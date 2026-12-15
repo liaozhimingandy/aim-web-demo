@@ -10,6 +10,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
 import { useUiStore } from '../../stores/ui';
 import { ENABLE_DEVTOOLS } from '../../config';
+import { CallProvider } from '../../features/calls/CallProvider';
 
 const nav = [
   { label: '消息', path: '/app/conversations', icon: <ChatBubbleOutlined /> },
@@ -88,7 +89,7 @@ export function AppShell() {
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
       {mobile ? <AppBar position="fixed" color="inherit" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}><Toolbar><IconButton edge="start" onClick={() => setDrawer(true)}><MenuIcon /></IconButton><Typography style={{ fontWeight: 700 }} sx={{ flexGrow: 1 }}>AIM</Typography></Toolbar></AppBar> : null}
       <Drawer variant={mobile ? 'temporary' : 'permanent'} open={mobile ? drawer : true} onClose={() => setDrawer(false)} sx={{ width, flexShrink: 0, '& .MuiDrawer-paper': { width, boxSizing: 'border-box', borderRight: '1px solid', borderColor: 'divider' } }}>{content}</Drawer>
-      <Box component="main" sx={{ flexGrow: 1, minWidth: 0, pt: mobile ? 7 : 0 }}><Outlet /></Box>
+      <Box component="main" sx={{ flexGrow: 1, minWidth: 0, pt: mobile ? 7 : 0 }}><CallProvider><Outlet /></CallProvider></Box>
       <Snackbar open={Boolean(toast)} autoHideDuration={5000} onClose={() => setToast('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}><Alert severity="warning" onClose={() => setToast('')}>{toast}</Alert></Snackbar>
     </Box>
   );

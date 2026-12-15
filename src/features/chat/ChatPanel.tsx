@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Alert, Avatar, Box, Button, CircularProgress, Divider, IconButton, LinearProgress, Paper, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { AttachFile, ImageOutlined, Send, ArrowBack } from '@mui/icons-material';
+import { AttachFile, ImageOutlined, Send, ArrowBack, PhoneOutlined, VideocamOutlined } from '@mui/icons-material';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Conversation, MessageData, UploadResult } from '../../types/aim';
+import { CallType } from '../../services/rtc/client';
+import { useCall } from '../calls/CallProvider';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { MessageBubble } from '../../components/message/MessageBubble';
@@ -15,6 +17,7 @@ interface Props { conversationID: string; peer?: string; conversation?: Conversa
 
 export function ChatPanel({ conversationID, peer, conversation, groupName, onBack }: Props) {
   const me = useAuthStore((s) => s.user)!;
+  const callApi = useCall();
   const queryClient = useQueryClient();
   const isGroup = conversationID.startsWith('sg_');
   const groupID = isGroup ? conversationID.slice(3) : '';
@@ -113,6 +116,12 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
         {onBack && <IconButton onClick={onBack} sx={{ display: { md: 'none' } }}><ArrowBack /></IconButton>}
         <Avatar src={faceURL} sx={{ width: 36, height: 36 }}>{displayName.slice(0, 1)}</Avatar>
         <Box sx={{ minWidth: 0, flexGrow: 1 }}><Typography style={{ fontWeight: 650 }} noWrap>{displayName}</Typography><Typography variant="caption" color="text.secondary">{isGroup ? `群会话 · ${groupID}` : `用户 · ${otherID}`}</Typography></Box>
+        {!isGroup && otherID && (
+          <>
+            <Tooltip title="语音通话"><IconButton size="small" onClick={() => void callApi.startCall(otherID, CallType.Audio)}><PhoneOutlined fontSize="small" /></IconButton></Tooltip>
+            <Tooltip title="视频通话"><IconButton size="small" onClick={() => void callApi.startCall(otherID, CallType.Video)}><VideocamOutlined fontSize="small" /></IconButton></Tooltip>
+          </>
+        )}
       </Box>
       <Box ref={scrollRef} sx={{ flexGrow: 1, overflowY: 'auto', py: 2, bgcolor: 'background.default' }}>
         {loading && <LinearProgress />}
