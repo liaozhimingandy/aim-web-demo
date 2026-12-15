@@ -140,6 +140,23 @@ function previewOf(contentType?: number, content?: string): string {
     case ContentType.LOCATION: return '[位置]';
     case ContentType.MERGER: return '[聊天记录]';
     case ContentType.CUSTOM: return '[自定义消息]';
-    default: return '[消息]';
+    // 会话通知类（好友通过/被拒/申请、群创建、成员变更等）不是普通消息，给可读标签
+    case 1201: return '[好友已通过]';
+    case 1202: return '[好友申请被拒]';
+    case 1203: return '[好友申请]';
+    case 1501: return '[群聊已创建]';
+    case 1502: return '[群成员退出]';
+    case 1503: return '[群成员被移除]';
+    case 1504: return '[群资料变更]';
+    case 1505: return '[群成员已加入]';
+    case 1507: return '[群已解散]';
+    case 1509: return '[群成员变更]';
+    case 1510: return '[群主变更]';
+    default: {
+      // 未知类型也可能带着正文（SDK 新加的通知/自定义类型），有正文就用正文
+      const text = normalizeTextPayload(content ?? '');
+      return text.trim() ? text : '[消息]';
+    }
   }
 }
+

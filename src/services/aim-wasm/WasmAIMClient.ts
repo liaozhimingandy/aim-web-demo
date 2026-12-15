@@ -300,7 +300,48 @@ export class WasmAIMClient {
         }
       } catch { /* 昵称/头像补全失败不影响会话列表 */ }
     }
+    // 本地会话表里的 latestMsg 常常只存了类型、正文被清空（文本消息尤其明显），
+    // 这时列表只能显示名字。对这类会话回查一条本地历史消息补齐预览。
+    await this.fillLatestPreviewFromHistory(conversations);
     return conversations.sort((a, b) => (b.msgInfo?.latestMsgRecvTime ?? 0) - (a.msgInfo?.latestMsgRecvTime ?? 0));
+  }
+
+  /** 已知能直接渲染成文案的消息类型；其余（通知类/未知类型）视为需要回查。 */
+  private static readonly PREVIEWABLE_TYPES = new Set([101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115, 118]);
+
+  private static previewUsable(info?: Conversation['msgInfo']): boolean {
+    if (!info || !info.contentType) return false;
+    const type = Number(info.contentType);
+    if (!WasmAIMClient.PREVIEWABLE_TYPES.has(type)) return false;
+    if (type === 101) return Boolean(String(info.content ?? '').trim());
+    return true;
+  }
+
+  private async fillLatestPreviewFromHistory(conversations: Conversation[]): Promise<void> {
+    const targets = conversations.filter((c) => !WasmAIMClient.previewUsable(c.msgInfo)).slice(0, 12);
+    await Promise.all(targets.map(async (c) => {
+      try {
+        const raw = await this.goCall<string>('getAdvancedHistoryMessageList', genOperationID(), JSON.stringify({
+          conversationID: c.conversationID, startClientMsgID: '', count: 1, viewType: 1,
+        }));
+        const latest = parseJson<{ messageList?: SdkMsg[] }>(raw)?.messageList?.[0];
+        if (!latest) return;
+        const content = latest.content || elemContent(latest);
+        c.msgInfo = {
+          ...(c.msgInfo ?? {}),
+          serverMsgID: latest.serverMsgID || c.msgInfo?.serverMsgID,
+          clientMsgID: latest.clientMsgID || c.msgInfo?.clientMsgID,
+          sessionType: Number(latest.sessionType ?? c.msgInfo?.sessionType ?? 1),
+          sendID: latest.sendID || c.msgInfo?.sendID,
+          recvID: latest.recvID || c.msgInfo?.recvID,
+          groupID: latest.groupID || c.msgInfo?.groupID,
+          senderName: latest.senderNickname || c.msgInfo?.senderName,
+          contentType: Number(latest.contentType ?? c.msgInfo?.contentType ?? 0),
+          content,
+          latestMsgRecvTime: c.msgInfo?.latestMsgRecvTime || Number(latest.sendTime || latest.createTime || 0),
+        };
+      } catch { /* 回查失败时保留原样 */ }
+    }));
   }
 
   async getHistoryMessages(conversationID: string, pageNumber = 1, showNumber = 30): Promise<MessageData[]> {
@@ -759,7 +800,7 @@ export class WasmAIMClient {
         senderName: latest.senderNickname,
         latestMsgRecvTime: Number(raw.latestMsgSendTime ?? 0),
         contentType: latest.contentType,
-        content: latest.content ?? '',
+        content: latest.content || elemContent(latest),
       } : undefined,
       displayName: raw.showName || raw.conversationID,
       faceURL: raw.faceURL || '',
