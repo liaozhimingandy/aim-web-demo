@@ -97,7 +97,7 @@ export function ConversationsPage() {
         {conversations.isLoading ? <Box sx={{ p: 3, textAlign: 'center' }}><CircularProgress size={26} /></Box> : (
           <List sx={{ overflowY: 'auto', flexGrow: 1, p: 0.75 }}>
             {list.map((c) => {
-              const preview = previewOf(c.msgInfo?.contentType, c.msgInfo?.content);
+              const preview = previewOf(c.msgInfo?.contentType, c.msgInfo?.content) || (c.msgInfo ? '[消息]' : '暂无消息');
               return (
                 <ListItemButton key={c.conversationID} selected={activeID === c.conversationID} onClick={() => open(c.conversationID)} sx={{ borderRadius: 2, mb: 0.5, py: 1 }}>
                   <ListItemAvatar><Badge badgeContent={c.unreadCount || 0} color="error" max={99}><Avatar src={c.faceURL} sx={{ width: 42, height: 42 }}>{(c.displayName || '?').slice(0, 1)}</Avatar></Badge></ListItemAvatar>

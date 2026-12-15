@@ -37,6 +37,13 @@ const genOperationID = () => `aim-wasm-${Date.now()}-${Math.random().toString(36
 const genClientMsgID = () => `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
 
 /**
+ * 会话预览兜底缓存：会话 ID → 最近一次确实拿到正文的类型与文本。
+ * 本地会话行的 latestMsg 会被 SDK 覆盖成“只有类型、没有正文”的形态，
+ * 有了这份缓存，后续刷新不会把已经显示出来的预览再清空。
+ */
+const previewCache = new Map<string, { contentType: number; content: string }>();
+
+/**
  * Go SDK 的 SendMessage 不读 content 字段，而是按 contentType 从对应 *Elem 重新序列化 content。
  * 只传 content 会导致落库 content="null"（接收方看到空消息），因此必须补齐 elem。
  */
@@ -317,31 +324,39 @@ export class WasmAIMClient {
     return true;
   }
 
-  private async fillLatestPreviewFromHistory(conversations: Conversation[]): Promise<void> {
-    const targets = conversations.filter((c) => !WasmAIMClient.previewUsable(c.msgInfo)).slice(0, 12);
-    await Promise.all(targets.map(async (c) => {
-      try {
-        const raw = await this.goCall<string>('getAdvancedHistoryMessageList', genOperationID(), JSON.stringify({
-          conversationID: c.conversationID, startClientMsgID: '', count: 1, viewType: 1,
-        }));
-        const latest = parseJson<{ messageList?: SdkMsg[] }>(raw)?.messageList?.[0];
-        if (!latest) return;
-        const content = latest.content || elemContent(latest);
-        c.msgInfo = {
-          ...(c.msgInfo ?? {}),
-          serverMsgID: latest.serverMsgID || c.msgInfo?.serverMsgID,
-          clientMsgID: latest.clientMsgID || c.msgInfo?.clientMsgID,
-          sessionType: Number(latest.sessionType ?? c.msgInfo?.sessionType ?? 1),
-          sendID: latest.sendID || c.msgInfo?.sendID,
-          recvID: latest.recvID || c.msgInfo?.recvID,
-          groupID: latest.groupID || c.msgInfo?.groupID,
-          senderName: latest.senderNickname || c.msgInfo?.senderName,
-          contentType: Number(latest.contentType ?? c.msgInfo?.contentType ?? 0),
-          content,
-          latestMsgRecvTime: c.msgInfo?.latestMsgRecvTime || Number(latest.sendTime || latest.createTime || 0),
-        };
-      } catch { /* 回查失败时保留原样 */ }
-    }));
+  private async fillLatestPreviewFromHistory(conversations: Conversation[]): Promise<Conversation[]> {
+    const targets = conversations.filter((c) => !WasmAIMClient.previewUsable(c.msgInfo));
+    // 历史回查走 wasm 单线程运行时，按 4 路分批并发，避免几十个会话同时打满内核。
+    const batch = 4;
+    const changed: Conversation[] = [];
+    for (let i = 0; i < targets.length; i += batch) {
+      await Promise.all(targets.slice(i, i + batch).map(async (c) => {
+        try {
+          const raw = await this.goCall<string>('getAdvancedHistoryMessageList', genOperationID(), JSON.stringify({
+            conversationID: c.conversationID, startClientMsgID: '', count: 1, viewType: 1,
+          }));
+          const latest = parseJson<{ messageList?: SdkMsg[] }>(raw)?.messageList?.[0];
+          if (!latest) return;
+          const content = latest.content || elemContent(latest);
+          if (!content) return;
+          c.msgInfo = {
+            ...(c.msgInfo ?? {}),
+            serverMsgID: latest.serverMsgID || c.msgInfo?.serverMsgID,
+            clientMsgID: latest.clientMsgID || c.msgInfo?.clientMsgID,
+            sessionType: Number(latest.sessionType ?? c.msgInfo?.sessionType ?? 1),
+            sendID: latest.sendID || c.msgInfo?.sendID,
+            recvID: latest.recvID || c.msgInfo?.recvID,
+            groupID: latest.groupID || c.msgInfo?.groupID,
+            senderName: latest.senderNickname || c.msgInfo?.senderName,
+            contentType: Number(latest.contentType ?? c.msgInfo?.contentType ?? 0),
+            content,
+            latestMsgRecvTime: c.msgInfo?.latestMsgRecvTime || Number(latest.sendTime || latest.createTime || 0),
+          };
+          changed.push(c);
+        } catch { /* 回查失败时保留原样，渲染层仍会给出兜底文案 */ }
+      }));
+    }
+    return changed;
   }
 
   async getHistoryMessages(conversationID: string, pageNumber = 1, showNumber = 30): Promise<MessageData[]> {
@@ -719,7 +734,12 @@ export class WasmAIMClient {
       case 'OnNewConversation':
       case 'OnConversationChanged': {
         const list = typeof event.data === 'string' ? parseJson<SdkConversation[]>(event.data) : undefined;
-        (list ?? []).forEach((item) => this.emit('conversation', this.mapConversation(item)));
+        const conversations = (list ?? []).map((item) => this.mapConversation(item));
+        conversations.forEach((item) => this.emit('conversation', item));
+        // 推送来的会话行同样可能缺正文：补齐后再推一次，避免列表停在“只有名称”。
+        void this.fillLatestPreviewFromHistory(conversations).then((changed) => {
+          changed.forEach((item) => this.emit('conversation', item));
+        });
         break;
       }
       default:
@@ -785,6 +805,13 @@ export class WasmAIMClient {
   private mapConversation(raw: SdkConversation): Conversation {
     let latest: SdkMsg | undefined;
     if (raw.latestMsg) latest = parseJson<SdkMsg>(raw.latestMsg);
+    const type = Number(latest?.contentType ?? 0);
+    const content = latest ? (latest.content || elemContent(latest)) : '';
+    if (type && content.trim()) previewCache.set(raw.conversationID, { contentType: type, content });
+    const cached = previewCache.get(raw.conversationID);
+    // 会话行的 latestMsg 被 SDK 覆盖成“只有类型、没有正文”时，用缓存里的预览兜底，
+    // 避免刚显示出来的最新消息又被清空。
+    const usableFromRow = Boolean(type && content.trim());
     return {
       conversationID: raw.conversationID,
       unreadCount: Number(raw.unreadCount ?? 0),
@@ -799,8 +826,8 @@ export class WasmAIMClient {
         groupID: latest.groupID,
         senderName: latest.senderNickname,
         latestMsgRecvTime: Number(raw.latestMsgSendTime ?? 0),
-        contentType: latest.contentType,
-        content: latest.content || elemContent(latest),
+        contentType: usableFromRow ? type : (cached?.contentType ?? type),
+        content: usableFromRow ? content : (cached?.content ?? ''),
       } : undefined,
       displayName: raw.showName || raw.conversationID,
       faceURL: raw.faceURL || '',
