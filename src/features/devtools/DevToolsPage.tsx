@@ -69,7 +69,7 @@ export function DevToolsPage() {
           <TableContainer><Table size="small"><TableBody>
             <Row k="API 地址" v={aimClient.apiURL || '同源 /api'} /><Row k="Gateway" v={aimClient.gatewayURL} /><Row k="Token Broker" v={aimClient.brokerURL} /><Row k="当前用户" v={user?.userID || '-'} />
             <Row k="连接状态" v={connection} /><Row k="最近心跳" v={lastHeartbeatAt ? new Date(lastHeartbeatAt).toLocaleTimeString() : '等待中'} />
-            <Row k="重连次数" v={String(aimClient.reconnectCount)} /><Row k="最后错误" v={lastError || '无'} /><Row k="客户端版本" v="aim-web 0.1.0 (TS Adapter)" />
+            <Row k="重连次数" v={String(aimClient.reconnectCount)} /><Row k="最后错误" v={lastError || '无'} /><Row k="客户端版本" v="aim-web 0.1.0 (Go SDK wasm)" />
           </TableBody></Table></TableContainer>
           {health && <Alert severity={health.startsWith('Broker 正常') ? 'success' : 'warning'} sx={{ mt: 1.5 }}>{health}</Alert>}
           <Stack direction="row" spacing={1} sx={{ mt: 2, flexWrap: 'wrap' }}><Button startIcon={<Refresh />} onClick={testHealth}>API 健康检查</Button><Button startIcon={<WifiOff />} onClick={reconnect}>断开并重连</Button></Stack>
