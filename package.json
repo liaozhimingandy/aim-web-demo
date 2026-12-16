@@ -12,6 +12,7 @@
     "build": "tsc -b && vite build",
     "postbuild": "node scripts/pages-fallback.mjs",
     "lint": "oxlint",
+    "test": "vitest run",
     "preview": "vite preview"
   },
   "dependencies": {

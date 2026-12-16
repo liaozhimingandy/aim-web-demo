@@ -145,15 +145,17 @@
     });
   }
 
-  // 大小写不敏感的字段合并（Go 侧更新时用的字段名与存储时的 json tag 一致，但兜底处理差异）
+  // 字段合并：Go 侧更新列时使用 snake_case（如 unread_count / latest_msg），
+  // 本地行保存的是 camelCase，忽略大小写与下划线差异，避免写成两份字段导致未读/预览不更新。
+  function normField(k) { return String(k).replace(/_/g, '').toLowerCase(); }
   function mergeRow(row, patch) {
     var p = typeof patch === 'string' ? parse(patch) : patch;
     if (!p || typeof p !== 'object') return row;
     var lower = Object.create(null);
-    Object.keys(row).forEach(function (k) { lower[k.toLowerCase()] = k; });
+    Object.keys(row).forEach(function (k) { lower[normField(k)] = k; });
     Object.keys(p).forEach(function (k) {
       if (k.indexOf('__') === 0) return;
-      var target = lower[k.toLowerCase()];
+      var target = lower[normField(k)];
       if (target) row[target] = p[k];
       else row[k] = p[k];
     });
@@ -304,19 +306,210 @@
 
   /* ---------------- init / close ---------------- */
 
+  /* ---------------- 本地账号注册表（IndexedDB + WebCrypto） ---------------------------- */
+
+  // 账号注册表存放在独立的 aim_system 库中，记录以 AES-GCM 加密保存；
+  // 数据密钥是不可导出的 CryptoKey，持久化在 keys 对象仓库里。
+  var SYSTEM_DB = 'aim_system';
+  var ACCOUNT_STORE = 'account_registry';
+  var KEY_STORE = 'keys';
+  var REGISTRY_KEY_ID = 'account_registry';
+  var INDEX_KEY_ID = 'account_index';
+  var REQUIRE_DB = 'aim_account_';
+
+  state.accountID = '';
+  state.dbName = '';
+
+  function openSystemDB() {
+    return new Promise(function (resolve, reject) {
+      var req = global.indexedDB.open(SYSTEM_DB, 1);
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (!db.objectStoreNames.contains(ACCOUNT_STORE)) {
+          var store = db.createObjectStore(ACCOUNT_STORE, { keyPath: 'localAccountId' });
+          store.createIndex('userKey', 'userKey', { unique: true });
+        }
+        if (!db.objectStoreNames.contains(KEY_STORE)) {
+          db.createObjectStore(KEY_STORE);
+        }
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.target.error || new Error('open aim_system failed')); };
+      req.onblocked = function () { reject(new Error('aim_system blocked by another tab')); };
+    });
+  }
+
+  function txDone(tx) {
+    return new Promise(function (resolve, reject) {
+      tx.oncomplete = function () { resolve(); };
+      tx.onerror = function () { reject(tx.error || new Error('transaction failed')); };
+      tx.onabort = function () { reject(tx.error || new Error('transaction aborted')); };
+    });
+  }
+
+  function getOrCreateKey(db, keyID, generate) {
+    return new Promise(function (resolve, reject) {
+      var read = db.transaction(KEY_STORE, 'readonly').objectStore(KEY_STORE).get(keyID);
+      read.onsuccess = function () {
+        if (read.result) { resolve(read.result); return; }
+        var subtle = global.crypto && global.crypto.subtle;
+        if (!subtle) { reject(new Error('Web Crypto API unavailable')); return; }
+        generate(subtle)
+          .then(function (key) {
+            var tx = db.transaction(KEY_STORE, 'readwrite');
+            tx.objectStore(KEY_STORE).put(key, keyID);
+            return txDone(tx).then(function () { resolve(key); });
+          })
+          .catch(reject);
+      };
+      read.onerror = function () { reject(read.error || new Error('read registry key failed')); };
+    });
+  }
+
+  function getRegistryKey(db) {
+    return getOrCreateKey(db, REGISTRY_KEY_ID, function (subtle) {
+      return subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    });
+  }
+
+  function getIndexKey(db) {
+    return getOrCreateKey(db, INDEX_KEY_ID, function (subtle) {
+      return subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    });
+  }
+
+  // HMAC 索引值：用于按 UserID 查找映射，但不把 UserID 明文写入注册表记录。
+  function hmacUserKey(db, userID) {
+    return getIndexKey(db).then(function (key) {
+      var bytes = new global.TextEncoder().encode(userID);
+      return global.crypto.subtle.sign('HMAC', key, bytes).then(function (sig) {
+        return Array.prototype.map.call(new Uint8Array(sig), function (x) {
+          return ('0' + x.toString(16)).slice(-2);
+        }).join('');
+      });
+    });
+  }
+
+  function bufToArr(buf) { return Array.from(new Uint8Array(buf)); }
+
+  function encryptRecord(key, obj) {
+    var subtle = global.crypto.subtle;
+    var iv = global.crypto.getRandomValues(new Uint8Array(12));
+    var plain = new global.TextEncoder().encode(JSON.stringify(obj));
+    return subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, plain).then(function (ct) {
+      return { v: 1, iv: bufToArr(iv), ct: bufToArr(ct) };
+    });
+  }
+
+  function decryptRecord(key, rec) {
+    var subtle = global.crypto.subtle;
+    var iv = new Uint8Array(rec.iv);
+    var ct = new Uint8Array(rec.ct);
+    return subtle.decrypt({ name: 'AES-GCM', iv: iv }, key, ct).then(function (plain) {
+      return JSON.parse(new global.TextDecoder().decode(plain));
+    });
+  }
+
+  function legacyDatabaseName(userID) {
+    // 仅用于识别改造前已存在、以 UserID 命名的旧库；不会创建新库。
+    if (!global.indexedDB.databases) return Promise.resolve(null);
+    return global.indexedDB.databases().then(function (list) {
+      var names = (list || []).map(function (d) { return d.name; });
+      var legacy = 'AIM_v3_' + userID;
+      return names.indexOf(legacy) >= 0 ? legacy : null;
+    }).catch(function () { return null; });
+  }
+
+  function lookupAccount(db, userKey) {
+    return new Promise(function (resolve, reject) {
+      var req = db.transaction(ACCOUNT_STORE, 'readonly').objectStore(ACCOUNT_STORE).index('userKey').get(userKey);
+      req.onsuccess = function () { resolve(req.result || null); };
+      req.onerror = function () { reject(req.error || new Error('account registry lookup failed')); };
+    });
+  }
+
+  function addAccount(db, userKey, plain, key) {
+    return encryptRecord(key, plain).then(function (record) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(ACCOUNT_STORE, 'readwrite');
+        var put = tx.objectStore(ACCOUNT_STORE).add({
+          localAccountId: plain.localAccountId,
+          userKey: userKey,
+          record: record
+        });
+        put.onsuccess = function () { resolve(plain); };
+        put.onerror = function () {
+          // 唯一索引冲突：另一标签页已并发创建，回读已存在的映射。
+          lookupAccount(db, userKey).then(function (row) {
+            if (!row) { reject(put.error || new Error('account registry put failed')); return; }
+            decryptRecord(key, row.record).then(resolve).catch(reject);
+          }).catch(reject);
+        };
+      });
+    });
+  }
+
+  function resolveAccount(userID) {
+    return openSystemDB().then(function (db) {
+      return Promise.all([getRegistryKey(db), hmacUserKey(db, userID)]).then(function (out) {
+        var key = out[0];
+        var userKey = out[1];
+        return lookupAccount(db, userKey).then(function (row) {
+          if (row) {
+            return decryptRecord(key, row.record);
+          }
+          var id = (global.crypto.randomUUID ? global.crypto.randomUUID() : fallbackUUID()).toLowerCase();
+          return legacyDatabaseName(userID).then(function (legacy) {
+            return addAccount(db, userKey, {
+              localAccountId: id,
+              userId: userID,
+              dbName: legacy || (REQUIRE_DB + id),
+              legacyDbName: legacy || '',
+              createdAt: new Date().toISOString()
+            }, key);
+          });
+        });
+      });
+    });
+  }
+
+  function fallbackUUID() {
+    var b = new Uint8Array(16);
+    global.crypto.getRandomValues(b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    var hex = Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+  }
+
   define('initDB', function (userID, dataDir) {
     state.userID = String(userID || '');
-    state.dbName = 'AIM_v3_' + state.userID;
     if (state.db) {
       try { state.db.close(); } catch (e) { /* ignore */ }
       state.db = null;
     }
-    return openDB(state.dbName).then(function (db) {
-      state.db = db;
-      return loadAll(db).then(function (loaded) {
-        resetMemory(loaded);
-        state.opened = true;
-        return ok('');
+    state.dbName = '';
+    return resolveAccount(state.userID).then(function (account) {
+      state.accountID = account.localAccountId;
+      state.dbName = account.dbName;
+      if (account.legacyDbName && global.console && console.info) {
+        console.info('[aim-db-bridge] using legacy account database for migration compatibility');
+      }
+      return openDB(state.dbName).then(function (db) {
+        state.db = db;
+        return loadAll(db).then(function (loaded) {
+          resetMemory(loaded);
+          state.opened = true;
+          return requestPersistence()
+            .then(refreshQuota)
+            .then(function () { return openOPFS(state.accountID); })
+            .then(function () {
+              if (!storageState.persistGranted && global.console && console.warn) {
+                console.warn('[aim-db-bridge] browser did not grant persistent storage; data may be evicted under quota pressure');
+              }
+              return ok('');
+            });
+        });
       });
     });
   });
@@ -1619,9 +1812,106 @@
 
   /* ---------------- 供宿主 SDK 使用的辅助接口 ---------------- */
 
+  /* ---------------- 浏览器持久化与 OPFS ---------------- */
+
+  // storageState records what this browser actually granted. It never claims
+  // OPFS or persistence when the platform refused them.
+  var storageState = {
+    persistSupported: false,
+    persistGranted: false,
+    quotaSupported: false,
+    usage: 0,
+    quota: 0,
+    opfsSupported: false,
+    opfsReady: false,
+    error: ''
+  };
+
+  function storageManager() {
+    return (global.navigator && global.navigator.storage) ? global.navigator.storage : null;
+  }
+
+  function requestPersistence() {
+    var storage = storageManager();
+    if (!storage) return Promise.resolve(storageState);
+    storageState.persistSupported = typeof storage.persist === 'function';
+    if (!storageState.persistSupported) return Promise.resolve(storageState);
+    var probe = typeof storage.persisted === 'function' ? storage.persisted() : Promise.resolve(false);
+    return Promise.resolve(probe).then(function (already) {
+      if (already) {
+        storageState.persistGranted = true;
+        return storageState;
+      }
+      return Promise.resolve(storage.persist()).then(function (granted) {
+        storageState.persistGranted = !!granted;
+        return storageState;
+      }, function (err) {
+        storageState.error = 'persist: ' + (err && err.message ? err.message : err);
+        return storageState;
+      });
+    }, function (err) {
+      storageState.error = 'persisted: ' + (err && err.message ? err.message : err);
+      return storageState;
+    });
+  }
+
+  function refreshQuota() {
+    var storage = storageManager();
+    if (!storage || typeof storage.estimate !== 'function') return Promise.resolve(storageState);
+    storageState.quotaSupported = true;
+    return Promise.resolve(storage.estimate()).then(function (est) {
+      storageState.usage = num(est && est.usage, 0);
+      storageState.quota = num(est && est.quota, 0);
+      return storageState;
+    }, function (err) {
+      storageState.error = 'estimate: ' + (err && err.message ? err.message : err);
+      return storageState;
+    });
+  }
+
+  // openOPFS creates aim/accounts/<localAccountId>/ inside the origin private
+  // file system. IndexedDB database names are logical identifiers only; this is
+  // the real, file-backed directory for Web storage.
+  function openOPFS(accountID) {
+    var storage = storageManager();
+    if (!storage || typeof storage.getDirectory !== 'function' || !accountID) {
+      return Promise.resolve(storageState);
+    }
+    storageState.opfsSupported = true;
+    return Promise.resolve(storage.getDirectory()).then(function (root) {
+      return root.getDirectoryHandle('aim', { create: true });
+    }).then(function (aimDir) {
+      return aimDir.getDirectoryHandle('accounts', { create: true });
+    }).then(function (accountsDir) {
+      return accountsDir.getDirectoryHandle(accountID, { create: true });
+    }).then(function (accountDir) {
+      return accountDir.getDirectoryHandle('resources', { create: true });
+    }).then(function () {
+      storageState.opfsReady = true;
+      return storageState;
+    }, function (err) {
+      storageState.error = 'opfs: ' + (err && err.name ? err.name : err);
+      return storageState;
+    });
+  }
+
+  /* ---------------- 供宿主 SDK 使用的辅助接口 ---------------- */
+
   global.AIMDBBridge = {
     version: '1.0.0',
     isReady: function () { return state.opened; },
+    // 仅暴露本地账号标识与存储空间名，不暴露服务端 UserID。
+    localAccountID: function () { return state.accountID; },
+    databaseName: function () { return state.dbName; },
+    // storageStatus 返回浏览器实际授予的持久化、配额与 OPFS 状态。
+    storageStatus: function () {
+      return refreshQuota().then(function (s) {
+        var out = {};
+        Object.keys(s).forEach(function (k) { out[k] = s[k]; });
+        out.localAccountId = state.accountID;
+        return out;
+      });
+    },
     close: function () { return global.close(); },
     stats: function () { return stats; },
     errors: function () { return errorLog.slice(); },

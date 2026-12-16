@@ -24,8 +24,83 @@ export const ContentType = {
   QUOTE: 114,
   ADVANCED_TEXT: 117,
   MARKDOWN_TEXT: 118,
+  VOICE_CALL: 123,
+  VIDEO_CALL: 124,
   COMMON: 200,
 } as const;
+
+/** 服务端生成的通话记录（123 语音 / 124 视频），只在通话结束后写入。 */
+export interface CallRecordContent {
+  callID: string;
+  callType?: 'audio' | 'video';
+  status?: 'completed' | 'cancelled' | 'rejected' | 'missed' | 'failed';
+  initiatorID?: string;
+  receiverID?: string;
+  groupID?: string;
+  startedAt?: number;
+  endedAt?: number;
+  duration?: number;
+  endReason?: string;
+}
+
+export function isCallRecordType(contentType?: number): boolean {
+  return contentType === ContentType.VOICE_CALL || contentType === ContentType.VIDEO_CALL;
+}
+
+export const parseCallRecord = (content: string) => parseJson<CallRecordContent>(content);
+
+/** 群聊/通知类 contentType 的可读标签 */
+export const NOTICE_LABELS: Record<number, string> = {
+  1201: '好友已通过',
+  1202: '好友申请被拒',
+  1203: '好友申请',
+  1501: '群聊已创建',
+  1502: '群资料变更',
+  1503: '入群申请',
+  1504: '成员退出群聊',
+  1505: '入群申请已通过',
+  1506: '入群申请被拒绝',
+  1507: '群主已转让',
+  1508: '成员被移出群聊',
+  1509: '成员被邀请入群',
+  1510: '新成员加入群聊',
+  1511: '群聊已解散',
+  1512: '成员被禁言',
+  1513: '成员已解除禁言',
+  1514: '全员禁言已开启',
+  1515: '全员禁言已关闭',
+  1516: '群成员资料变更',
+  1517: '成员被设为管理员',
+  1518: '成员被取消管理员',
+  1519: '群公告已更新',
+  1520: '群名称已更新',
+  // 服务端撤回流写入会话的通知消息，不应显示为“暂不支持的消息类型”
+  2101: '消息已撤回',
+  2102: '消息已删除',
+};
+
+export function isNoticeType(contentType?: number): boolean {
+  return Boolean(contentType && NOTICE_LABELS[contentType]);
+}
+
+/** 通话记录状态文案 */
+export function callRecordStatusText(record?: CallRecordContent): string {
+  switch (record?.status) {
+    case 'completed': return '已结束';
+    case 'cancelled': return '已取消';
+    case 'rejected': return '已拒绝';
+    case 'missed': return '未接听';
+    case 'failed': return '通话失败';
+    default: return '';
+  }
+}
+
+export function formatCallRecordDuration(seconds?: number): string {
+  const total = Math.max(0, Math.floor(seconds ?? 0));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 export interface PictureContent {
   uuid?: string;
@@ -56,6 +131,7 @@ export interface VideoContent {
   fileName?: string;
   duration?: number;
   size?: number;
+  fileType?: string;
   snapshotUrl?: string;
 }
 
@@ -250,3 +326,28 @@ async function measureImage(file: File): Promise<{ width: number; height: number
     return { width: 0, height: 0 };
   }
 }
+export function buildVideoContent(uploaded: UploadResult, duration?: number): string {
+  return JSON.stringify({
+    uuid: newUUID(),
+    url: uploaded.url,
+    videoUrl: uploaded.url,
+    fileName: uploaded.name,
+    size: uploaded.size,
+    fileType: uploaded.contentType,
+    duration,
+  } satisfies VideoContent);
+}
+
+export function buildVoiceContentWithDuration(uploaded: UploadResult, duration: number): string {
+  return JSON.stringify({
+    uuid: newUUID(),
+    url: uploaded.url,
+    sourceUrl: uploaded.url,
+    fileName: uploaded.name,
+    dataSize: uploaded.size,
+    duration,
+  } satisfies VoiceContent);
+}
+
+
+

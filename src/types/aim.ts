@@ -25,11 +25,18 @@ export interface MessageData {
   localOnly?: boolean;
 }
 
+export interface HistoryPage {
+  messages: MessageData[];
+  isEnd: boolean;
+  nextCursor: string;
+}
+
 export interface Conversation {
   conversationID: string;
   unreadCount: number;
   isPinned: boolean;
   recvMsgOpt: number;
+  draftText?: string;
   msgInfo?: {
     serverMsgID?: string;
     clientMsgID?: string;
@@ -41,6 +48,8 @@ export interface Conversation {
     latestMsgRecvTime?: number;
     contentType?: number;
     content?: string;
+    /** 最后一条消息发送失败（如被陌生人策略/黑名单拒收），仍保留在消息记录中 */
+    failed?: boolean;
   };
   displayName?: string;
   faceURL?: string;
@@ -80,6 +89,7 @@ export interface GroupInfo {
   ownerUserID: string;
   memberCount: number;
   introduction?: string;
+  notification?: string;
   createTime?: number;
 }
 
@@ -92,6 +102,24 @@ export interface GroupMember {
   joinTime?: number;
 }
 
+export interface SearchMessageHit {
+  conversationID: string;
+  showName?: string;
+  message: MessageData;
+}
+
+export interface MessageSearchParams {
+  conversationID?: string;
+  keywordList: string[];
+  keywordListMatchType?: number;
+  senderUserIDList?: string[];
+  messageTypeList?: number[];
+  searchTimePosition?: number;
+  searchTimePeriod?: number;
+  pageIndex?: number;
+  count?: number;
+}
+
 export interface UploadResult {
   url: string;
   name: string;
@@ -100,9 +128,17 @@ export interface UploadResult {
   sha256?: string;
 }
 
+export interface MessageRevokedEvent {
+  clientMsgID?: string;
+  serverMsgID?: string;
+}
+
 export interface AIMEventMap {
   connection: ConnectionState;
   message: MessageData;
+  messageRevoked: MessageRevokedEvent;
+  /** SDK 首次登录/重连后的服务端同步完成事件，用于刷新当前会话历史 */
+  syncFinished: boolean;
   kick: string;
   error: string;
   conversation: Conversation;

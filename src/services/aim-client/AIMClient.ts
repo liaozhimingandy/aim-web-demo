@@ -3,7 +3,7 @@ import { PLATFORM_ID } from '../../config';
 import { loadEndpoints, type AIMEndpoints } from './endpoints';
 import type {
   AIMClientOptions, AIMEventMap, AIMUser, ConnectionState, Conversation, Friend, FriendRequest,
-  GroupInfo, GroupMember, MessageData, StrangerMsgRequest, UploadResult,
+  GroupInfo, GroupMember, MessageData, SearchMessageHit, MessageSearchParams, StrangerMsgRequest, UploadResult,
 } from '../../types/aim';
 import { bytesToBase64, decodePush, decodeSendResp, encodeMessageText, encodeWireMessage } from './protocol';
 import { conversationPeer } from '../../utils/conversation';
@@ -324,6 +324,13 @@ export class AIMClient {
     return (data.chatLogs ?? []).map((item) => this.mapHistory(item.chatLog));
   }
 
+  /** 兼容接口：真实运行时是 WasmAIMClient，这里的 HTTP 实现只保证类型/兜底一致。 */
+  async getHistoryPage(conversationID: string, _startClientMsgID = '', showNumber = 30): Promise<{ messages: MessageData[]; isEnd: boolean; nextCursor: string }> {
+    const messages = await this.getHistoryMessages(conversationID, 1, showNumber);
+    messages.sort((a, b) => a.sendTime - b.sendTime);
+    return { messages, isEnd: messages.length < showNumber, nextCursor: messages[0]?.clientMsgID ?? '' };
+  }
+
   async updateProfile(patch: { nickname?: string; faceURL?: string }): Promise<void> {
     if (!this.currentUser) throw new AIMError('未登录');
     const userInfo = { userID: this.currentUser.userID, nickname: patch.nickname ?? this.currentUser.nickname, faceURL: patch.faceURL ?? this.currentUser.faceURL };
@@ -447,6 +454,37 @@ export class AIMClient {
     await this.request('/group/set_group_info', { groupInfoForSet: { groupID, groupName } });
   }
 
+  // ---------- 以下为产品化补齐的统一调用面（运行时由 WasmAIMClient 实现） ----------
+  async setConversation(_conversationID: string, _patch: { isPinned?: boolean; recvMsgOpt?: number }): Promise<void> { /* runtime wasm */ }
+  async setConversationDraft(_conversationID: string, _draftText: string): Promise<void> { /* runtime wasm */ }
+  async hideConversation(_conversationID: string): Promise<void> { /* runtime wasm */ }
+  async clearConversationMessages(_conversationID: string): Promise<void> { /* runtime wasm */ }
+  async markConversationRead(_conversationID: string): Promise<void> { /* runtime wasm */ }
+  async getTotalUnread(): Promise<number> { return 0; }
+  async deleteMessageLocal(_conversationID: string, _clientMsgID: string): Promise<void> { /* runtime wasm */ }
+  async revokeMessage(_conversationID: string, _clientMsgID: string): Promise<void> { /* runtime wasm */ }
+  async searchMessages(_params: MessageSearchParams): Promise<SearchMessageHit[]> { return []; }
+  async updateFriendRemark(friendUserID: string, remark: string): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/friend/set_friend_remark', { ownerUserID: this.currentUser.userID, friendUserID, remark });
+  }
+  async updateGroup(groupID: string, patch: { groupName?: string; faceURL?: string; introduction?: string; notification?: string }): Promise<void> {
+    await this.request('/group/set_group_info', { groupInfoForSet: { groupID, ...patch } });
+  }
+  async kickGroupMember(groupID: string, userID: string, reason = ''): Promise<void> {
+    await this.request('/group/kick_group', { groupID, kickedUserIDs: [userID], reason });
+  }
+  async dismissGroup(groupID: string): Promise<void> {
+    await this.request('/group/dismiss_group', { groupID });
+  }
+  async setGroupMemberRole(groupID: string, userID: string, roleLevel: number): Promise<void> {
+    await this.request('/group/set_group_member_info', { members: [{ groupID, userID, roleLevel }] });
+  }
+  async inviteGroupMembers(_groupID: string, _userIDs: string[], _reason = ''): Promise<void> { /* runtime wasm */ }
+  async sendQuoteMessage(_input: { recvID?: string; groupID?: string; text: string; quoted: MessageData; clientMsgID?: string }): Promise<MessageData> {
+    throw new AIMError('当前运行时未实现引用回复');
+  }
+
   async sendMessage(input: {
     recvID?: string; groupID?: string; text?: string; contentType?: number; content?: string;
     clientMsgID?: string; timeoutMs?: number;
@@ -505,8 +543,14 @@ export class AIMClient {
     return result;
   }
 
-  async downloadFile(url: string): Promise<Blob> {
-    const resp = await axios.get(url, { responseType: 'blob', timeout: 60000 });
+  async downloadFile(url: string, onProgress?: (percent: number) => void): Promise<Blob> {
+    const resp = await axios.get(url, {
+      responseType: 'blob',
+      timeout: 60000,
+      onDownloadProgress: (event) => {
+        if (event.total && event.total > 0) onProgress?.(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      },
+    });
     return resp.data as Blob;
   }
 
@@ -639,3 +683,4 @@ async function sha256(file: File): Promise<string> {
 }
 
 export const aimClient = new AIMClient();
+

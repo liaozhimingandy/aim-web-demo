@@ -4,6 +4,7 @@ import {
   Room,
   RoomEvent,
   Track,
+  type LocalTrackPublication,
   type RemoteParticipant,
   type RemoteTrack,
 } from 'livekit-client';
@@ -17,7 +18,7 @@ export interface RemoteStream {
   stream: MediaStream;
 }
 
-const INCOMING_POLL_MS = 3000;
+const INCOMING_POLL_MS = 1500;
 
 /**
  * 通话状态分三层，UI 必须分开显示：
@@ -33,6 +34,7 @@ export function useRtcCall() {
   const [micEnabled, setMicEnabled] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [remoteStreams, setRemoteStreams] = useState<RemoteStream[]>([]);
+  const [localVideoStream, setLocalVideoStream] = useState<MediaStream | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
 
 const ACTIVE_CALL_STATES: number[] = [CallState.Initiating, CallState.Ringing, CallState.Connected];
@@ -68,9 +70,11 @@ const ACTIVE_CALL_STATES: number[] = [CallState.Initiating, CallState.Ringing, C
   // 业务状态以服务端为准：接通/结束都可能由对方驱动，定期对齐。
   useEffect(() => {
     if (!active || !call) return undefined;
+    // 接通前 1 秒对齐一次状态（呼叫方尽快看到对方已接听并开始计时），接通后 2.5 秒一次即可
+    const interval = Number(call.state) === CallState.Connected ? 2500 : 1000;
     const timer = setInterval(() => {
       void refreshCall(call.callID);
-    }, 3000);
+    }, interval);
     return () => clearInterval(timer);
   }, [active, call, refreshCall]);
 
@@ -78,12 +82,13 @@ const ACTIVE_CALL_STATES: number[] = [CallState.Initiating, CallState.Ringing, C
   useEffect(() => {
     if (!call || ACTIVE_CALL_STATES.includes(Number(call.state))) return undefined;
     let disposed = false;
-    const timer = setTimeout(() => setCall(null), 4000);
+    const timer = setTimeout(() => setCall(null), 2200);
     void (async () => {
       await room?.disconnect();
       if (disposed) return;
       setRoom(null);
       setRemoteStreams([]);
+      setLocalVideoStream(null);
       setMicEnabled(false);
       setCameraEnabled(false);
       setMediaState('idle');
@@ -121,6 +126,14 @@ const ACTIVE_CALL_STATES: number[] = [CallState.Initiating, CallState.Ringing, C
     });
     r.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, _pub, participant: RemoteParticipant) => {
       setRemoteStreams((prev) => prev.filter((item) => !(item.identity === participant.identity && item.kind === track.kind)));
+    });
+    r.on(RoomEvent.LocalTrackPublished, (publication: LocalTrackPublication) => {
+      if (publication.kind === Track.Kind.Video && publication.track) {
+        setLocalVideoStream(new MediaStream([publication.track.mediaStreamTrack]));
+      }
+    });
+    r.on(RoomEvent.LocalTrackUnpublished, (publication: LocalTrackPublication) => {
+      if (publication.kind === Track.Kind.Video) setLocalVideoStream(null);
     });
     r.on(RoomEvent.Disconnected, () => setMediaState('idle'));
     setMediaState('connecting');
@@ -195,6 +208,7 @@ const ACTIVE_CALL_STATES: number[] = [CallState.Initiating, CallState.Ringing, C
       await room?.disconnect();
       setRoom(null);
       setRemoteStreams([]);
+      setLocalVideoStream(null);
       setMicEnabled(false);
       setCameraEnabled(false);
       setMediaState('idle');
@@ -205,15 +219,24 @@ const ACTIVE_CALL_STATES: number[] = [CallState.Initiating, CallState.Ringing, C
   const toggleMic = useCallback(async () => {
     if (!room) return;
     const next = !micEnabled;
-    await room.localParticipant.setMicrophoneEnabled(next);
-    setMicEnabled(next);
+    try {
+      await room.localParticipant.setMicrophoneEnabled(next);
+      setMicEnabled(next);
+    } catch (e) {
+      setError(`麦克风切换失败：${e instanceof Error ? e.message : String(e)}`);
+    }
   }, [room, micEnabled]);
 
   const toggleCamera = useCallback(async () => {
     if (!room) return;
     const next = !cameraEnabled;
-    await room.localParticipant.setCameraEnabled(next);
-    setCameraEnabled(next);
+    try {
+      await room.localParticipant.setCameraEnabled(next);
+      setCameraEnabled(next);
+      if (!next) setLocalVideoStream(null);
+    } catch (e) {
+      setError(`摄像头切换失败：${e instanceof Error ? e.message : String(e)}`);
+    }
   }, [room, cameraEnabled]);
 
   /** 无摄像头环境下的真实视频源：canvas 合成流，仍走 LiveKit 真实发布/订阅链路。 */
@@ -249,9 +272,12 @@ const ACTIVE_CALL_STATES: number[] = [CallState.Initiating, CallState.Ringing, C
     void room?.disconnect();
   }, [room]);
 
+  const clearError = useCallback(() => setError(''), []);
+
   return useMemo(() => ({
-    call, incoming, mediaState, error, micEnabled, cameraEnabled, remoteStreams,
-    startCall, acceptCall, rejectCall, hangup, toggleMic, toggleCamera, publishSyntheticVideo,
-  }), [call, incoming, mediaState, error, micEnabled, cameraEnabled, remoteStreams,
-    startCall, acceptCall, rejectCall, hangup, toggleMic, toggleCamera, publishSyntheticVideo]);
+    call, incoming, mediaState, error, micEnabled, cameraEnabled, remoteStreams, localVideoStream,
+    startCall, acceptCall, rejectCall, hangup, toggleMic, toggleCamera, publishSyntheticVideo, clearError,
+  }), [call, incoming, mediaState, error, micEnabled, cameraEnabled, remoteStreams, localVideoStream,
+    startCall, acceptCall, rejectCall, hangup, toggleMic, toggleCamera, publishSyntheticVideo, clearError]);
 }
+

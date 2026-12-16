@@ -1,0 +1,11 @@
+{
+  "project": "aim-core-sdk",
+  "version": "main",
+  "git_commit": "9cd0eca7ac0b659bc9b19003b21420f583d591bb",
+  "branch": "main",
+  "go_version": "go1.27.4",
+  "build_time": "2026-12-16T15:35:03Z",
+  "platform": "js",
+  "architecture": "wasm",
+  "workflow_run_id": "49833766960"
+}

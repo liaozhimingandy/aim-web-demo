@@ -2,12 +2,17 @@ import axios, { type AxiosInstance } from 'axios';
 import { PLATFORM_ID } from '../../config';
 import { loadEndpoints, type AIMEndpoints } from '../aim-client/endpoints';
 import { AIMError } from '../aim-client/AIMClient';
-import { bytesToBase64, encodeMessageText } from '../aim-client/protocol';
-import { conversationPeer } from '../../utils/conversation';
+import { bytesToBase64, decodeMessageText, encodeMessageText } from '../aim-client/protocol';
+import { conversationPeer, directConversationID } from '../../utils/conversation';
+import { NOTICE_LABELS } from '../../utils/messageContent';
+import {
+  clearFailedMessage, clearSendFailure, listFailedMessages, listSendFailureIDs, loadSendFailure,
+  saveFailedMessage, saveSendFailure,
+} from '../../utils/sendFailure';
 import { bindEventCallback, loadWasmSdk, unwrapGoResult, type GoSdkEvent } from './sdk';
 import type {
   AIMClientOptions, AIMEventMap, AIMUser, ConnectionState, Conversation, Friend, FriendRequest,
-  GroupInfo, GroupMember, MessageData, StrangerMsgRequest, UploadResult,
+  GroupInfo, GroupMember, HistoryPage, MessageData, SearchMessageHit, MessageSearchParams, StrangerMsgRequest, UploadResult,
 } from '../../types/aim';
 
 interface ApiResponse<T> { errCode: number; errMsg: string; errDlt?: string; data: T }
@@ -24,24 +29,50 @@ interface SdkMsg {
   soundElem?: Record<string, unknown>;
   videoElem?: Record<string, unknown>;
   fileElem?: Record<string, unknown>;
+  callRecordElem?: Record<string, unknown>;
+  customElem?: Record<string, unknown>;
+  quoteElem?: Record<string, unknown>;
+  atTextElem?: Record<string, unknown>;
 }
 
 /** sdk_struct.LocalConversation 的 JSON 形态 */
 interface SdkConversation {
   conversationID: string; conversationType?: number; userID?: string; groupID?: string;
   showName?: string; faceURL?: string; recvMsgOpt?: number; unreadCount?: number;
-  latestMsg?: string; latestMsgSendTime?: number; isPinned?: boolean;
+  latestMsg?: string; latestMsgSendTime?: number; isPinned?: boolean; draftText?: string;
 }
 
 const genOperationID = () => `aim-wasm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+// Go wasm 侧 reject 的是普通对象 {errCode,errMsg}，包装成 AIMError 后错误码在 code 字段
+const errorCodeOf = (error: unknown): number | undefined => {
+  const e = error as { errCode?: number; code?: number } | null | undefined;
+  return e?.errCode ?? e?.code;
+};
 const genClientMsgID = () => `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
 
+const delay = (ms: number) => new Promise<void>((resolve) => { window.setTimeout(resolve, ms); });
+
 /**
- * 会话预览兜底缓存：会话 ID → 最近一次确实拿到正文的类型与文本。
- * 本地会话行的 latestMsg 会被 SDK 覆盖成“只有类型、没有正文”的形态，
- * 有了这份缓存，后续刷新不会把已经显示出来的预览再清空。
+ * 会话最新消息覆盖表：conversationID → 最近一条消息的预览。
+ *
+ * SDK 的本地会话表在「自己发送消息」后不会刷新 latestMsg/latestMsgSendTime
+ * （接收方会刷新），直接读 getAllConversationList 会一直显示上一条旧消息；
+ * 因此发送 / 收到 / 本地历史上查到更新的一条时都在这里记一笔，组装会话列表时
+ * 取「会话行、本地历史、覆盖表」三者中时间最新的一条。
  */
-const previewCache = new Map<string, { contentType: number; content: string }>();
+interface LatestPreview {
+  contentType: number;
+  content: string;
+  sendTime: number;
+  clientMsgID?: string;
+  serverMsgID?: string;
+  sendID?: string;
+  recvID?: string;
+  groupID?: string;
+  senderName?: string;
+  sessionType?: number;
+  failed?: boolean;
+}
 
 /**
  * Go SDK 的 SendMessage 不读 content 字段，而是按 contentType 从对应 *Elem 重新序列化 content。
@@ -84,6 +115,10 @@ function buildSendElem(contentType: number, payload: string): Partial<SdkMsg> {
           fileName: str(obj.fileName), fileSize: num(obj.fileSize || obj.size), fileType: str(obj.fileType),
         },
       };
+    case 110:
+      return { customElem: { data: payload, description: str(obj.description) || 'sticker', extension: str(obj.extension) || 'sticker' } };
+    case 106:
+      return { atTextElem: { text: str(obj.text) || payload, atUserList: Array.isArray(obj.atUserList) ? obj.atUserList : [] } };
     default:
       return {};
   }
@@ -115,7 +150,11 @@ export class WasmAIMClient {
   private state: ConnectionState = 'idle';
   private sdkReady = false;
   private initPromise: Promise<void> | null = null;
+  private connectPromise: Promise<void> | null = null;
   private historyCursor = new Map<string, string>();
+  private latestOverrides = new Map<string, LatestPreview>();
+  private conversationOverrides = new Map<string, { isPinned?: boolean; recvMsgOpt?: number; draftText?: string; unreadCount?: number }>();
+  private connectedAt = 0;
   private connectionWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
   lastHeartbeatAt = 0;
   lastError = '';
@@ -145,6 +184,15 @@ export class WasmAIMClient {
   }
 
   async initialize(): Promise<void> {
+    // 无论是否有本地会话，进入登录页面前都先把 wasm 基础运行时（36MB 脚本/wasm/DB 桥）
+    // 加载完，避免用户点登录时还停在「SDK 未就绪」；initSDK 留到登录时再调用，
+    // 这样在登录页修改连接地址后仍能按新地址初始化内核。
+    try {
+      await loadWasmSdk();
+    } catch (error) {
+      // 预加载失败不回退阻塞登录页，点击登录时会重试并把真实错误显示出来
+      this.lastError = describeError(error);
+    }
     const saved = localStorage.getItem('aim.session');
     if (!saved) return;
     try {
@@ -156,14 +204,60 @@ export class WasmAIMClient {
     } catch {
       localStorage.removeItem('aim.session');
     }
-    // 预热 wasm（36MB），失败不阻塞进入登录页
-    loadWasmSdk().catch((error) => { this.lastError = describeError(error); });
   }
 
   async connect(): Promise<void> {
     if (!this.token || !this.currentUser) throw new AIMError('请先登录', 1001);
     if (this.state === 'connected') return;
-    await this.sdkLogin();
+    // StrictMode 下 Bootstrap 的 effect 会跑两次，这里做单飞，避免两个 login 同时打到网关
+    if (!this.connectPromise) {
+      this.connectPromise = (async () => {
+        // 恢复缓存会话前先用 HTTP 接口快速校验 token：失效/损坏的 token 在 Gateway 侧会触发 SDK 反复重连，
+        // 以往只能等 20s 连接超时才回登录页；预检可在数百毫秒内得到明确错误并清理本地会话。
+        await this.preflightSession();
+        await this.sdkLogin();
+      })().finally(() => { this.connectPromise = null; });
+    }
+    return this.connectPromise;
+  }
+
+  private async preflightSession(): Promise<void> {
+    let resp: { data: ApiResponse<{ usersInfo?: Array<Record<string, unknown>> }> };
+    try {
+      resp = await this.http.post<ApiResponse<{ usersInfo?: Array<Record<string, unknown>> }>>(
+        '/user/get_users_info',
+        { userIDs: [this.currentUser!.userID] },
+        { headers: { operationID: genOperationID(), token: this.token }, timeout: 8000 },
+      );
+    } catch (error) {
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      const message = status === 401 || status === 403
+        ? '登录态已失效，请重新登录'
+        : '无法连接服务器，请检查网络或服务地址';
+      this.lastError = message;
+      this.setState('error');
+      this.emit('error', message);
+      throw new AIMError(message, status === 401 || status === 403 ? 1507 : -1);
+    }
+    const payload = resp.data;
+    if (payload.errCode !== 0) {
+      const raw = payload.errMsg || '登录态校验失败';
+      const message = /token/i.test(raw)
+        ? `登录态已失效或 Token 无效（${raw}），请重新登录`
+        : raw;
+      this.lastError = message;
+      this.setState('error');
+      this.emit('error', message);
+      throw new AIMError(message, payload.errCode);
+    }
+    const users = payload.data?.usersInfo ?? [];
+    if (!users.some((u) => String(u.userID ?? '') === this.currentUser!.userID)) {
+      const message = '登录态已失效：用户不存在或 Token 与用户不匹配，请重新登录';
+      this.lastError = message;
+      this.setState('error');
+      this.emit('error', message);
+      throw new AIMError(message, 1507);
+    }
   }
 
   async login(userID: string, nickname?: string): Promise<AIMUser> {
@@ -173,6 +267,7 @@ export class WasmAIMClient {
     if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '登录失败', resp.data.errCode);
     this.token = resp.data.data.token;
     this.currentUser = resp.data.data.user;
+    this.latestOverrides.clear();
     localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
     await this.sdkLogin();
     return this.currentUser;
@@ -185,6 +280,7 @@ export class WasmAIMClient {
     if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '注册失败', resp.data.errCode);
     this.token = resp.data.data.token;
     this.currentUser = resp.data.data.user;
+    this.latestOverrides.clear();
     localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
     await this.sdkLogin();
     return this.currentUser;
@@ -220,6 +316,8 @@ export class WasmAIMClient {
       throw new AIMError(error instanceof Error ? error.message : 'Token 校验失败', 1001);
     }
 
+    this.latestOverrides.clear();
+    this.historyCursor.clear();
     localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
     await this.sdkLogin();
     return this.currentUser;
@@ -230,6 +328,8 @@ export class WasmAIMClient {
     this.token = '';
     this.currentUser = null;
     this.historyCursor.clear();
+    this.latestOverrides.clear();
+    this.connectedAt = 0;
     localStorage.removeItem('aim.session');
     this.setState('disconnected');
   }
@@ -241,6 +341,8 @@ export class WasmAIMClient {
     this.token = '';
     this.currentUser = null;
     this.historyCursor.clear();
+    this.latestOverrides.clear();
+    this.connectedAt = 0;
     localStorage.removeItem('aim.session');
     this.setState('disconnected');
   }
@@ -276,9 +378,35 @@ export class WasmAIMClient {
 
   async getConversations(): Promise<Conversation[]> {
     if (!this.currentUser) return [];
-    const raw = await this.goCall<string>('getAllConversationList', genOperationID());
-    const list = parseJson<SdkConversation[]>(raw) ?? [];
+    let list: SdkConversation[] = [];
+    // 刚收到 OnConnectSuccess 的头几百毫秒，wasm 内核还在加载本地会话库，getAllConversationList
+    // 会先返回空数组；不重试的话首屏“暂无会话”会一直挂到 30 秒后的定时刷新。
+    const attempts = this.connectedAt && Date.now() - this.connectedAt < 4000 ? 4 : 1;
+    for (let i = 0; i < attempts; i += 1) {
+      const raw = await this.goCall<string>('getAllConversationList', genOperationID());
+      list = parseJson<SdkConversation[]>(raw) ?? [];
+      if (list.length > 0 || i === attempts - 1) break;
+      await delay(250);
+    }
     const conversations = list.map((item) => this.mapConversation(item));
+    // 本地保留的发送失败记录也参与会话预览，即使 SDK 会话行/历史未带上它
+    for (const c of conversations) {
+      const failed = listFailedMessages(c.conversationID, this.currentUser!.userID);
+      for (const f of failed) {
+        this.rememberLatest(c.conversationID, {
+          contentType: f.contentType,
+          content: decodeMessageText(f.content) || f.content,
+          sendTime: f.sendTime,
+          clientMsgID: f.clientMsgID,
+          sendID: f.sendID,
+          recvID: f.recvID,
+          groupID: f.groupID,
+          senderName: f.senderNickname,
+          sessionType: f.sessionType,
+          failed: true,
+        });
+      }
+    }
     const userIDs = new Set<string>();
     const groupIDs = new Set<string>();
     for (const c of conversations) {
@@ -289,17 +417,19 @@ export class WasmAIMClient {
     }
     if (userIDs.size || groupIDs.size) {
       try {
-        const [users, groups] = await Promise.all([
+        const [users, groups, friends] = await Promise.all([
           userIDs.size ? this.getUsersInfo([...userIDs]) : Promise.resolve<AIMUser[]>([]),
           groupIDs.size ? this.getGroupsInfo([...groupIDs]) : Promise.resolve<GroupInfo[]>([]),
+          userIDs.size ? this.getFriends().catch(() => [] as Friend[]) : Promise.resolve<Friend[]>([]),
         ]);
         const userMap = new Map(users.map((u) => [u.userID, u]));
         const groupMap = new Map(groups.map((g) => [g.groupID, g]));
+        const remarkMap = new Map(friends.filter((f) => f.remark).map((f) => [f.friendUserID, f.remark]));
         for (const c of conversations) {
           if (c.conversationID.startsWith('si_')) {
             const other = conversationPeer(c.conversationID, this.currentUser!.userID);
             const u = userMap.get(other);
-            if (u) { c.displayName = u.nickname || c.displayName; c.faceURL = u.faceURL || c.faceURL; }
+            if (u) { c.displayName = remarkMap.get(other) || u.nickname || c.displayName; c.faceURL = u.faceURL || c.faceURL; }
           } else if (c.conversationID.startsWith('sg_')) {
             const g = groupMap.get(c.conversationID.slice(3));
             if (g) { c.displayName = g.groupName || c.displayName; c.faceURL = g.faceURL || c.faceURL; }
@@ -307,72 +437,219 @@ export class WasmAIMClient {
         }
       } catch { /* 昵称/头像补全失败不影响会话列表 */ }
     }
-    // 本地会话表里的 latestMsg 常常只存了类型、正文被清空（文本消息尤其明显），
-    // 这时列表只能显示名字。对这类会话回查一条本地历史消息补齐预览。
+    // 会话行的 latestMsg 有两个已知问题：发送方本地不更新；有时只有类型没有正文。
+    // 统一从本地历史取每个会话真正的最新一条消息，与覆盖表、会话行取时间最新的作为预览。
     await this.fillLatestPreviewFromHistory(conversations);
     return conversations.sort((a, b) => (b.msgInfo?.latestMsgRecvTime ?? 0) - (a.msgInfo?.latestMsgRecvTime ?? 0));
   }
 
   /** 已知能直接渲染成文案的消息类型；其余（通知类/未知类型）视为需要回查。 */
-  private static readonly PREVIEWABLE_TYPES = new Set([101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115, 118]);
+  private static readonly PREVIEWABLE_TYPES = new Set([
+    101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115, 118, 123, 124,
+    // 群通知/好友通知/撤回通知本身就能生成预览文案，不应每次都回查历史消息
+    ...Object.keys(NOTICE_LABELS).map(Number),
+  ]);
 
   private static previewUsable(info?: Conversation['msgInfo']): boolean {
     if (!info || !info.contentType) return false;
     const type = Number(info.contentType);
     if (!WasmAIMClient.PREVIEWABLE_TYPES.has(type)) return false;
+    if (NOTICE_LABELS[type]) return true;
     if (type === 101) return Boolean(String(info.content ?? '').trim());
-    return true;
+    return Boolean(String(info.content ?? '').trim());
+  }
+
+  private conversationIDOf(msg: { groupID?: string; sendID?: string; recvID?: string }): string {
+    if (msg.groupID) return `sg_${msg.groupID}`;
+    const me = this.currentUser?.userID ?? '';
+    const sendID = msg.sendID ?? '';
+    const recvID = msg.recvID || me;
+    if (!sendID || !recvID) return '';
+    return directConversationID(sendID, recvID);
+  }
+
+  private latestPreviewOfSdkMsg(msg: SdkMsg, fallbackTime = 0): LatestPreview | null {
+    const contentType = Number(msg.contentType ?? 0);
+    if (!contentType) return null;
+    const content = msg.content || elemContent(msg);
+    const sendTime = Number(msg.sendTime || msg.createTime || fallbackTime || 0);
+    if (!sendTime) return null;
+    if (!content.trim() && contentType === 101) return null;
+    return {
+      contentType,
+      content,
+      sendTime,
+      clientMsgID: msg.clientMsgID || undefined,
+      serverMsgID: msg.serverMsgID || undefined,
+      sendID: msg.sendID || undefined,
+      recvID: msg.recvID || undefined,
+      groupID: msg.groupID || undefined,
+      senderName: msg.senderNickname || undefined,
+      sessionType: Number(msg.sessionType ?? 1),
+      failed: Number(msg.status) === 3 || undefined,
+    };
+  }
+
+  /** 记录一条已知的最新消息；时间更旧的不会覆盖已记录的更新消息。 */
+  private rememberLatest(conversationID: string, preview: LatestPreview): LatestPreview {
+    if (!conversationID) return preview;
+    const existing = this.latestOverrides.get(conversationID);
+    if (existing && existing.sendTime > preview.sendTime) return existing;
+    this.latestOverrides.set(conversationID, preview);
+    return preview;
+  }
+
+  /** 把最新一条消息合并进会话的 msgInfo（仅当它比会话行里的更新或会话行缺正文时）。 */
+  private applyLatestPreview(conversation: Conversation, preview: LatestPreview): void {
+    const currentTime = conversation.msgInfo?.latestMsgRecvTime ?? 0;
+    const currentUsable = WasmAIMClient.previewUsable(conversation.msgInfo);
+    if (currentUsable && preview.sendTime < currentTime) return;
+    if (!currentUsable && preview.sendTime === 0) return;
+    conversation.msgInfo = {
+      ...(conversation.msgInfo ?? {}),
+      serverMsgID: preview.serverMsgID ?? conversation.msgInfo?.serverMsgID,
+      clientMsgID: preview.clientMsgID ?? conversation.msgInfo?.clientMsgID,
+      sessionType: preview.sessionType ?? conversation.msgInfo?.sessionType,
+      sendID: preview.sendID ?? conversation.msgInfo?.sendID,
+      recvID: preview.recvID ?? conversation.msgInfo?.recvID,
+      groupID: preview.groupID ?? conversation.msgInfo?.groupID,
+      senderName: preview.senderName || conversation.msgInfo?.senderName,
+      contentType: preview.contentType,
+      content: preview.content,
+      latestMsgRecvTime: preview.sendTime,
+      failed: preview.failed || undefined,
+    };
   }
 
   private async fillLatestPreviewFromHistory(conversations: Conversation[]): Promise<Conversation[]> {
-    const targets = conversations.filter((c) => !WasmAIMClient.previewUsable(c.msgInfo));
-    // 历史回查走 wasm 单线程运行时，按 4 路分批并发，避免几十个会话同时打满内核。
+    if (!conversations.length) return conversations;
+    // 历史查询走 wasm 单线程运行时，按 4 路分批并发，避免几十个会话同时打满内核。
     const batch = 4;
-    const changed: Conversation[] = [];
-    for (let i = 0; i < targets.length; i += batch) {
-      await Promise.all(targets.slice(i, i + batch).map(async (c) => {
+    for (let i = 0; i < conversations.length; i += batch) {
+      await Promise.all(conversations.slice(i, i + batch).map(async (c) => {
+        const existing = this.latestOverrides.get(c.conversationID);
         try {
           const raw = await this.goCall<string>('getAdvancedHistoryMessageList', genOperationID(), JSON.stringify({
             conversationID: c.conversationID, startClientMsgID: '', count: 1, viewType: 1,
           }));
-          const latest = parseJson<{ messageList?: SdkMsg[] }>(raw)?.messageList?.[0];
-          if (!latest) return;
-          const content = latest.content || elemContent(latest);
-          if (!content) return;
-          c.msgInfo = {
-            ...(c.msgInfo ?? {}),
-            serverMsgID: latest.serverMsgID || c.msgInfo?.serverMsgID,
-            clientMsgID: latest.clientMsgID || c.msgInfo?.clientMsgID,
-            sessionType: Number(latest.sessionType ?? c.msgInfo?.sessionType ?? 1),
-            sendID: latest.sendID || c.msgInfo?.sendID,
-            recvID: latest.recvID || c.msgInfo?.recvID,
-            groupID: latest.groupID || c.msgInfo?.groupID,
-            senderName: latest.senderNickname || c.msgInfo?.senderName,
-            contentType: Number(latest.contentType ?? c.msgInfo?.contentType ?? 0),
-            content,
-            latestMsgRecvTime: c.msgInfo?.latestMsgRecvTime || Number(latest.sendTime || latest.createTime || 0),
-          };
-          changed.push(c);
-        } catch { /* 回查失败时保留原样，渲染层仍会给出兜底文案 */ }
+          const list = parseJson<{ messageList?: SdkMsg[] }>(raw)?.messageList ?? [];
+          const latest = list[list.length - 1];
+          if (latest) {
+            const preview = this.latestPreviewOfSdkMsg(latest);
+            if (preview) {
+              const winner = this.rememberLatest(c.conversationID, preview);
+              this.applyLatestPreview(c, winner);
+              return;
+            }
+          }
+        } catch { /* 回查失败时继续用会话行 / 覆盖表兜底 */ }
+        if (existing) this.applyLatestPreview(c, existing);
       }));
     }
-    return changed;
+    return conversations;
+  }
+
+  /**
+   * 历史消息分页。返回按时间升序（最旧 → 最新）排列。
+   * startClientMsgID 为空表示取最新一页；不为空表示取该条消息之前（更早）的一页。
+   * Go SDK 返回的 messageList 本身就是升序，游标必须是第一条（最旧），
+   * 之前误取最后一条会导致「加载更多」反复拿到同一页最新消息。
+   */
+  async getHistoryPage(conversationID: string, startClientMsgID = '', count = 30): Promise<HistoryPage> {
+    if (!this.currentUser) return { messages: [], isEnd: true, nextCursor: '' };
+    const raw = await this.goCall<string>('getAdvancedHistoryMessageList', genOperationID(), JSON.stringify({
+      conversationID, startClientMsgID, count, viewType: 1,
+    }));
+    const parsed = parseJson<{ messageList?: SdkMsg[]; isEnd?: boolean }>(raw);
+    const rawList = parsed?.messageList ?? [];
+    const sdkMessages = rawList.map((item) => this.mapMessage(item, 'received'));
+    sdkMessages.sort(compareMessages);
+    // 下一页游标必须取 SDK 返回的最旧一条本地库消息；不要把仅存在于前端失败记录里的消息当游标
+    const nextCursor = sdkMessages[0]?.clientMsgID ?? '';
+    const isEnd = Boolean(parsed?.isEnd) || rawList.length < count || !nextCursor;
+    if (startClientMsgID) return { messages: sdkMessages, isEnd, nextCursor };
+
+    // 第一页合并本地保存的发送失败消息 + 旧版本里 sendTime=0 被长会话分页挤掉的失败消息，
+    // 保证切换会话/刷新后拒收消息仍在消息记录里。
+    const byId = new Map<string, MessageData>();
+    for (const m of sdkMessages) byId.set(m.clientMsgID, m);
+    for (const fm of this.localFailedMessages(conversationID)) {
+      const existing = byId.get(fm.clientMsgID);
+      byId.set(fm.clientMsgID, existing
+        ? { ...existing, ...fm, content: existing.content || fm.content, sendTime: existing.sendTime || fm.sendTime }
+        : fm);
+    }
+    const missingLegacy = listSendFailureIDs().filter((id) => !byId.has(id));
+    if (missingLegacy.length) {
+      const recovered = await this.recoverLegacyFailedMessages(conversationID, missingLegacy);
+      for (const fm of recovered) byId.set(fm.clientMsgID, fm);
+    }
+    const messages = [...byId.values()].sort(compareMessages);
+    return { messages, isEnd, nextCursor };
+  }
+
+  private localFailedMessages(conversationID: string): MessageData[] {
+    const me = this.currentUser?.userID ?? '';
+    return listFailedMessages(conversationID, me).map((record) => ({
+      clientMsgID: record.clientMsgID,
+      sendID: record.sendID,
+      recvID: record.recvID,
+      groupID: record.groupID,
+      senderNickname: record.senderNickname,
+      senderFaceURL: record.senderFaceURL,
+      sessionType: record.sessionType,
+      contentType: record.contentType,
+      content: record.content,
+      sendTime: record.sendTime,
+      status: 'failed',
+      error: record.rawError,
+      localOnly: true,
+    }));
+  }
+
+  /** 兼容旧版本：失败消息写入本地库时 sendTime=0，超过一页的会话会被排到最旧而加载不到。 */
+  private async recoverLegacyFailedMessages(conversationID: string, clientMsgIDs: string[]): Promise<MessageData[]> {
+    try {
+      const raw = await this.goCall<string>('getAdvancedHistoryMessageList', genOperationID(), JSON.stringify({
+        conversationID, startClientMsgID: '', count: 500, viewType: 1,
+      }));
+      const list = parseJson<{ messageList?: SdkMsg[] }>(raw)?.messageList ?? [];
+      const wanted = new Set(clientMsgIDs);
+      const me = this.currentUser?.userID ?? '';
+      const recovered: MessageData[] = [];
+      for (const item of list) {
+        if (!wanted.has(item.clientMsgID) || String(item.sendID ?? '') !== me) continue;
+        const mapped = this.mapMessage(item, 'received');
+        const rawError = loadSendFailure(mapped.clientMsgID) ?? '发送失败';
+        const failed: MessageData = { ...mapped, status: 'failed', error: rawError };
+        recovered.push(failed);
+        saveFailedMessage({
+          clientMsgID: failed.clientMsgID,
+          conversationID,
+          sendID: failed.sendID,
+          recvID: failed.recvID,
+          groupID: failed.groupID,
+          senderNickname: failed.senderNickname,
+          senderFaceURL: failed.senderFaceURL,
+          sessionType: failed.sessionType,
+          contentType: failed.contentType,
+          content: failed.content,
+          sendTime: failed.sendTime,
+          rawError,
+        });
+      }
+      return recovered;
+    } catch {
+      return [];
+    }
   }
 
   async getHistoryMessages(conversationID: string, pageNumber = 1, showNumber = 30): Promise<MessageData[]> {
     if (!this.currentUser) return [];
     const startClientMsgID = pageNumber <= 1 ? '' : (this.historyCursor.get(conversationID) ?? '');
-    const raw = await this.goCall<string>('getAdvancedHistoryMessageList', genOperationID(), JSON.stringify({
-      conversationID, startClientMsgID, count: showNumber, viewType: 1,
-    }));
-    const parsed = parseJson<{ messageList?: SdkMsg[]; isEnd?: boolean }>(raw);
-    const list = parsed?.messageList ?? [];
-    if (list.length) {
-      // 返回顺序是从新到旧，游标取最旧的一条
-      const oldest = list[list.length - 1];
-      this.historyCursor.set(conversationID, oldest.clientMsgID);
-    }
-    return list.map((item) => this.mapMessage(item, 'received'));
+    const page = await this.getHistoryPage(conversationID, startClientMsgID, showNumber);
+    if (page.messages.length) this.historyCursor.set(conversationID, page.nextCursor);
+    return page.messages;
   }
 
   async getUsersInfo(userIDs: string[]): Promise<AIMUser[]> {
@@ -507,12 +784,213 @@ export class WasmAIMClient {
     await this.request('/group/set_group_info', { groupInfoForSet: { groupID, groupName } });
   }
 
+  // ---------- 会话管理（Go SDK 本地库 + 服务端同步） ----------
+  async setConversation(conversationID: string, patch: { isPinned?: boolean; recvMsgOpt?: number }): Promise<void> {
+    const req: Record<string, unknown> = {};
+    // 服务端 a2r JSON 绑定对 wrapperspb 使用标量值，直接传 bool / int。
+    if (patch.isPinned !== undefined) req.isPinned = patch.isPinned;
+    if (patch.recvMsgOpt !== undefined) req.recvMsgOpt = patch.recvMsgOpt;
+    await this.goCall('setConversation', genOperationID(), conversationID, JSON.stringify(req));
+    const prev = this.conversationOverrides.get(conversationID) ?? {};
+    this.conversationOverrides.set(conversationID, { ...prev, ...patch });
+  }
+
+  async setConversationDraft(conversationID: string, draftText: string): Promise<void> {
+    await this.goCall('setConversationDraft', genOperationID(), conversationID, draftText);
+    const prev = this.conversationOverrides.get(conversationID) ?? {};
+    this.conversationOverrides.set(conversationID, { ...prev, draftText });
+  }
+
+  private clearUnreadOverride(conversationID: string): void {
+    const prev = this.conversationOverrides.get(conversationID);
+    if (!prev || prev.unreadCount === undefined) return;
+    const next = { ...prev };
+    delete next.unreadCount;
+    if (Object.keys(next).length) this.conversationOverrides.set(conversationID, next);
+    else this.conversationOverrides.delete(conversationID);
+  }
+
+  async hideConversation(conversationID: string): Promise<void> {
+    await this.goCall('hideConversation', genOperationID(), conversationID);
+    this.latestOverrides.delete(conversationID);
+    this.conversationOverrides.delete(conversationID);
+  }
+
+  async clearConversationMessages(conversationID: string): Promise<void> {
+    await this.goCall('clearConversationAndDeleteAllMsg', genOperationID(), conversationID);
+    this.latestOverrides.delete(conversationID);
+    this.historyCursor.delete(conversationID);
+  }
+
+  async markConversationRead(conversationID: string): Promise<void> {
+    try {
+      await this.goCall('markConversationMessageAsRead', genOperationID(), conversationID);
+    } catch (e) {
+      console.warn('[aim] markConversationRead failed', conversationID, e);
+      throw e;
+    }
+    const prev = this.conversationOverrides.get(conversationID) ?? {};
+    this.conversationOverrides.set(conversationID, { ...prev, unreadCount: 0 });
+    // 通知会话列表与未读总数立即刷新，否则已读后角标要等 30 秒轮询才消失
+    this.emit('conversation', { conversationID, unreadCount: 0, isPinned: false, recvMsgOpt: 0, displayName: '', faceURL: '' });
+  }
+
+  async getTotalUnread(): Promise<number> {
+    try {
+      const raw = await this.goCall<number | string>('getTotalUnreadMsgCount', genOperationID());
+      return Number(raw) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  async deleteMessageLocal(conversationID: string, clientMsgID: string): Promise<void> {
+    await this.goCall('deleteMessageFromLocalStorage', genOperationID(), conversationID, clientMsgID);
+  }
+
+  async revokeMessage(conversationID: string, clientMsgID: string): Promise<void> {
+    await this.goCall('revokeMessage', genOperationID(), conversationID, clientMsgID);
+  }
+
+  async deleteMessage(conversationID: string, clientMsgID: string): Promise<void> {
+    await this.goCall('deleteMessage', genOperationID(), conversationID, clientMsgID);
+  }
+
+  async searchMessages(params: MessageSearchParams): Promise<SearchMessageHit[]> {
+    const payload = {
+      ...params,
+      keywordList: params.keywordList.filter(Boolean),
+      pageIndex: params.pageIndex ?? 1,
+      count: params.count ?? 50,
+    };
+    if (!payload.keywordList.length && !payload.messageTypeList?.length) return [];
+    const raw = await this.goCall<string>('searchLocalMessages', genOperationID(), JSON.stringify(payload));
+    const parsed = parseJson<{ searchResultItems?: Array<{ conversationID?: string; showName?: string; messageList?: SdkMsg[] }> }>(raw);
+    const hits: SearchMessageHit[] = [];
+    for (const group of parsed?.searchResultItems ?? []) {
+      for (const item of group.messageList ?? []) {
+        hits.push({
+          conversationID: group.conversationID || item.groupID ? (group.conversationID || `sg_${item.groupID}`) : '',
+          showName: group.showName,
+          message: this.mapMessage(item, 'received'),
+        });
+      }
+    }
+    return hits.sort((a, b) => b.message.sendTime - a.message.sendTime);
+  }
+
+  // ---------- 好友备注 ----------
+  async updateFriendRemark(friendUserID: string, remark: string): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    await this.request('/friend/set_friend_remark', {
+      ownerUserID: this.currentUser.userID,
+      friendUserID,
+      remark: remark.trim(),
+    });
+  }
+
+  // ---------- 群组管理 ----------
+  async updateGroup(groupID: string, patch: { groupName?: string; faceURL?: string; introduction?: string; notification?: string }): Promise<void> {
+    const groupInfoForSet: Record<string, unknown> = { groupID };
+    if (patch.groupName !== undefined) groupInfoForSet.groupName = patch.groupName;
+    if (patch.faceURL !== undefined) groupInfoForSet.faceURL = patch.faceURL;
+    if (patch.introduction !== undefined) groupInfoForSet.introduction = patch.introduction;
+    if (patch.notification !== undefined) groupInfoForSet.notification = patch.notification;
+    await this.request('/group/set_group_info', { groupInfoForSet });
+  }
+
+  async kickGroupMember(groupID: string, userID: string, reason = ''): Promise<void> {
+    await this.request('/group/kick_group', { groupID, kickedUserIDs: [userID], reason });
+  }
+
+  async dismissGroup(groupID: string): Promise<void> {
+    await this.request('/group/dismiss_group', { groupID, deleteMember: true });
+  }
+
+  async setGroupMemberRole(groupID: string, userID: string, roleLevel: number): Promise<void> {
+    await this.request('/group/set_group_member_info', { members: [{ groupID, userID, roleLevel }] });
+  }
+
+  async inviteGroupMembers(groupID: string, userIDs: string[], reason = ''): Promise<void> {
+    await this.request('/group/invite_user_to_group', { groupID, reason, invitedUserIDs: userIDs });
+  }
+
+  // ---------- 引用回复（走 SDK createQuoteMessage，不伪造协议字段） ----------
+  async sendQuoteMessage(input: { recvID?: string; groupID?: string; text: string; quoted: MessageData; clientMsgID?: string }): Promise<MessageData> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    const isGroup = Boolean(input.groupID);
+    const quotedSdk = this.toSdkMsg(input.quoted);
+    const createdRaw = await this.goCall<string | SdkMsg>('createQuoteMessage', genOperationID(), input.text, JSON.stringify(quotedSdk));
+    const created = typeof createdRaw === 'string' ? parseJson<SdkMsg>(createdRaw) : createdRaw;
+    if (!created || !created.quoteElem) throw new AIMError('创建引用消息失败');
+    const clientMsgID = input.clientMsgID ?? created.clientMsgID ?? genClientMsgID();
+    const sendTime = Date.now();
+    const sdkMsg: SdkMsg = {
+      ...created,
+      clientMsgID,
+      sendID: this.currentUser.userID,
+      recvID: input.recvID ?? '',
+      groupID: input.groupID ?? '',
+      sessionType: isGroup ? SESSION_GROUP : SESSION_SINGLE,
+      sendTime,
+      createTime: sendTime,
+      senderNickname: this.currentUser.nickname,
+      senderFaceUrl: this.currentUser.faceURL,
+      contentType: 114,
+      quoteElem: created.quoteElem,
+    };
+    const raw = await this.goCall<string>('sendMessage', genOperationID(), JSON.stringify(sdkMsg), input.recvID ?? '', input.groupID ?? '', '{}', false);
+    const resp = parseJson<SdkMsg>(raw) ?? sdkMsg;
+    const quoteJson = JSON.stringify(created.quoteElem);
+    const result: MessageData = {
+      clientMsgID,
+      serverMsgID: resp.serverMsgID,
+      sendID: sdkMsg.sendID,
+      recvID: input.recvID,
+      groupID: input.groupID,
+      senderNickname: this.currentUser.nickname,
+      senderFaceURL: this.currentUser.faceURL,
+      sessionType: sdkMsg.sessionType,
+      contentType: 114,
+      content: bytesToBase64(encodeMessageText(quoteJson)),
+      seq: Number(resp.seq) || undefined,
+      sendTime: Number(resp.sendTime) || sendTime,
+      status: 'sent',
+    };
+    this.rememberLatest(this.conversationIDOf(result), {
+      contentType: 114, content: quoteJson, sendTime: result.sendTime, clientMsgID,
+      serverMsgID: result.serverMsgID, sendID: result.sendID, recvID: input.recvID, groupID: input.groupID,
+      senderName: this.currentUser.nickname, sessionType: result.sessionType,
+    });
+    return result;
+  }
+
+  private toSdkMsg(message: MessageData): SdkMsg {
+    const content = decodeMessageText(message.content) || message.content;
+    return {
+      clientMsgID: message.clientMsgID,
+      serverMsgID: message.serverMsgID,
+      sendID: message.sendID,
+      recvID: message.recvID ?? '',
+      groupID: message.groupID ?? '',
+      sessionType: message.sessionType,
+      contentType: message.contentType,
+      content,
+      seq: message.seq,
+      sendTime: message.sendTime,
+      createTime: message.sendTime,
+      senderNickname: message.senderNickname,
+      senderFaceUrl: message.senderFaceURL,
+      status: message.status === 'failed' ? 3 : 1,
+      ...buildSendElem(message.contentType, content),
+    };
+  }
+
   async sendMessage(input: {
     recvID?: string; groupID?: string; text?: string; contentType?: number; content?: string;
     clientMsgID?: string; timeoutMs?: number;
   }): Promise<MessageData> {
     if (!this.currentUser) throw new AIMError('未登录');
-    if (this.state !== 'connected') throw new AIMError('消息服务未连接');
     const isGroup = Boolean(input.groupID);
     const clientMsgID = input.clientMsgID ?? genClientMsgID();
     const contentType = input.contentType ?? 101;
@@ -528,21 +1006,80 @@ export class WasmAIMClient {
     // sdk_struct.MsgStruct：SendMessage 按 contentType 从对应 *Elem 重建 content，故必须带上 elem
     const sdkMsg: SdkMsg = {
       clientMsgID, sendID: message.sendID, recvID: input.recvID ?? '', groupID: input.groupID ?? '',
-      sessionType: message.sessionType, contentType, content: payload, sendTime,
+      sessionType: message.sessionType, contentType, content: payload, sendTime, createTime: sendTime,
       senderNickname: message.senderNickname, senderFaceUrl: message.senderFaceURL,
       ...buildSendElem(contentType, payload),
     };
     const timeoutMs = input.timeoutMs ?? 12000;
-    const raw = await Promise.race([
-      this.goCall<string>('sendMessage', genOperationID(), JSON.stringify(sdkMsg), input.recvID ?? '', input.groupID ?? '', '{}', false),
-      new Promise<string>((_resolve, reject) => window.setTimeout(() => reject(new AIMError('消息发送超时')), timeoutMs)),
-    ]);
+    // 图片/语音/视频/文件已在 uploadFile 中直传对象存储并拿到 URL，必须走 SendMessageNotOss
+    // 直接发送；SendMessage 会让 Go SDK 再通过 wasmOpen 读取本地文件二次上传（wasm 侧未提供该桥，报 10005）。
+    const sendApi = [102, 103, 104, 105].includes(contentType) ? 'sendMessageNotOss' : 'sendMessage';
+    let raw: string;
+    try {
+      if (this.state !== 'connected') throw new AIMError('消息服务未连接');
+      raw = await Promise.race([
+        this.goCall<string>(sendApi, genOperationID(), JSON.stringify(sdkMsg), input.recvID ?? '', input.groupID ?? '', '{}', false),
+        new Promise<string>((_resolve, reject) => window.setTimeout(() => reject(new AIMError('消息发送超时')), timeoutMs)),
+      ]);
+    } catch (e) {
+      // 被陌生人策略 / 黑名单 / 仅好友等拒收时，服务端不会入库，但发送方的消息记录
+      // 仍要实事求是地保留这条消息及拒收原因（如 StrangerMsgRejected (1406)）。
+      const errMsg = e instanceof Error ? e.message : '发送失败';
+      const conversationID = this.conversationIDOf({ groupID: input.groupID, sendID: message.sendID, recvID: input.recvID });
+      saveSendFailure(clientMsgID, errMsg);
+      // 完整失败消息写入本地存储：即使 SDK 本地库没落这条消息，切换会话/刷新也能还原
+      saveFailedMessage({
+        clientMsgID,
+        conversationID,
+        sendID: message.sendID,
+        recvID: message.recvID,
+        groupID: message.groupID,
+        senderNickname: message.senderNickname,
+        senderFaceURL: message.senderFaceURL,
+        sessionType: message.sessionType,
+        contentType,
+        content: message.content,
+        sendTime,
+        rawError: errMsg,
+      });
+      this.rememberLatest(conversationID, {
+        contentType,
+        content: payload,
+        sendTime,
+        clientMsgID,
+        sendID: message.sendID,
+        recvID: input.recvID,
+        groupID: input.groupID,
+        senderName: message.senderNickname,
+        sessionType: message.sessionType,
+        failed: true,
+      });
+      throw e;
+    }
+    clearSendFailure(clientMsgID);
+    clearFailedMessage(clientMsgID);
     const resp = parseJson<SdkMsg>(raw) ?? ({} as SdkMsg);
+    const finalSendTime = Number(resp.sendTime) || sendTime;
+    const serverMsgID = resp.serverMsgID || undefined;
+    // SDK 发送成功后不会刷新发送方本地会话行的 latestMsg，这里主动记下最新一条，
+    // 会话列表刷新时用它覆盖掉旧预览。
+    this.rememberLatest(this.conversationIDOf({ groupID: input.groupID, sendID: message.sendID, recvID: input.recvID }), {
+      contentType,
+      content: payload,
+      sendTime: finalSendTime,
+      clientMsgID,
+      serverMsgID,
+      sendID: message.sendID,
+      recvID: input.recvID,
+      groupID: input.groupID,
+      senderName: message.senderNickname,
+      sessionType: message.sessionType,
+    });
     return {
       ...message,
-      serverMsgID: resp.serverMsgID || undefined,
+      serverMsgID,
       seq: resp.seq ? Number(resp.seq) : undefined,
-      sendTime: Number(resp.sendTime) || sendTime,
+      sendTime: finalSendTime,
       status: 'sent',
     };
   }
@@ -563,18 +1100,49 @@ export class WasmAIMClient {
     const form = new FormData();
     Object.entries(init.formData).forEach(([k, v]) => form.append(k, v));
     form.append(init.file || 'file', file, file.name);
-    const uploadResp = await axios.post(init.url, form, {
-      timeout: 60000, onUploadProgress: (e) => { if (e.total) onProgress?.(Math.round((e.loaded / e.total) * 100)); },
-    });
-    if (uploadResp.status >= 300) throw new AIMError(`上传失败: HTTP ${uploadResp.status}`);
+    // 对象存储地址通常是 http://127.0.0.1:10005/aim（与前端不同源），RustFS 未配置 CORS 时
+// 浏览器直传会被拦截并报 Network Error。优先走同源 /rustfs 代理（Vite dev/preview 或部署反向代理），
+// 代理不可用时再退回直传地址（例如已给 RustFS 配好 CORS 的部署）。
+    const candidates = uploadURLCandidates(init.url);
+    let uploaded = false;
+    let lastError: unknown;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const uploadURL = candidates[i];
+      const usingProxy = i === 0 && candidates.length > 1;
+      try {
+        const uploadResp = await axios.post(uploadURL, form, {
+          timeout: 60000, onUploadProgress: (e) => { if (e.total) onProgress?.(Math.round((e.loaded / e.total) * 100)); },
+        });
+        const contentType = String(uploadResp.headers?.['content-type'] ?? '').toLowerCase();
+        // 静态站点把未知路径回退成 index.html 时 status 也是 200，不能误判为上传成功
+        if (uploadResp.status >= 300 || contentType.includes('text/html')) {
+          throw new AIMError(`HTTP ${uploadResp.status}${contentType.includes('text/html') ? '（代理未配置）' : ''}`);
+        }
+        uploaded = true;
+        break;
+      } catch (error) {
+        lastError = error;
+        // 代理已经连上对象存储并返回业务错误（如 403/400）时直接暴露真实原因，不再尝试会被 CORS 拦的直传
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (usingProxy && status && ![404, 405, 502, 503].includes(status)) break;
+      }
+    }
+    if (!uploaded) throw new AIMError(`文件上传失败：${describeUploadError(lastError)}`);
     const completed = await this.request<{ url: string }>('/object/complete_form_data', { id: init.id });
     const result: UploadResult = { url: completed.url, name: file.name, size: file.size, contentType: file.type };
-    result.sha256 = await sha256(file);
+    // sha256 是可选校验值：非 HTTPS/localhost 页面没有 crypto.subtle，不能因此让上传整体失败
+    result.sha256 = await sha256(file).catch(() => undefined);
     return result;
   }
 
-  async downloadFile(url: string): Promise<Blob> {
-    const resp = await axios.get(url, { responseType: 'blob', timeout: 60000 });
+  async downloadFile(url: string, onProgress?: (percent: number) => void): Promise<Blob> {
+    const resp = await axios.get(url, {
+      responseType: 'blob',
+      timeout: 60000,
+      onDownloadProgress: (event) => {
+        if (event.total && event.total > 0) onProgress?.(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      },
+    });
     return resp.data as Blob;
   }
 
@@ -620,7 +1188,7 @@ export class WasmAIMClient {
       try {
         await this.loginWithTimeout();
       } catch (error) {
-        const code = (error as { errCode?: number }).errCode;
+        const code = errorCodeOf(error);
         if (code !== 10102) throw error;
         // logout 在未连上 Gateway 时也可能卡住，必须加超时，否则重登路径会一直转圈
         await this.callWithTimeout('logout', [genOperationID()], 8000, '退出登录超时').catch(() => undefined);
@@ -630,10 +1198,13 @@ export class WasmAIMClient {
       await wait;
     } catch (error) {
       this.connectionWaiters.length = 0;
-      const code = (error as { errCode?: number }).errCode;
-      // 1507：服务端 token 记录已被注销（例如同一 token 登出过），必须重新签 token
-      if (code === 1507) {
-        this.lastError = 'Token 已失效（服务端已注销或已过期），请重新用 Broker 登录获取新 token';
+      const code = errorCodeOf(error);
+      // 1506/1507：token 被服务端顶掉/注销（例如同一账号在别的窗口或浏览器重新登录），
+      // 本地会话已无用，必须回登录页重新签发 token
+      if (code === 1506 || code === 1507) {
+        this.lastError = code === 1506
+          ? '账号已在其他窗口或浏览器重新登录，请重新登录'
+          : 'Token 已失效（服务端已注销或已过期），请重新用 Broker 登录获取新 token';
       } else if (code === 10003) {
         // 超时的这一次尝试会在内核里留下悬空连接，同账号再登会被服务端互踢，只能换新内核
         this.lastError = `${describeError(error)}；请刷新页面后重试`;
@@ -642,7 +1213,7 @@ export class WasmAIMClient {
       }
       this.setState('error');
       this.emit('error', this.lastError);
-      throw error instanceof AIMError ? error : new AIMError(this.lastError);
+      throw error instanceof AIMError ? error : new AIMError(this.lastError, code ?? -1);
     }
   }
 
@@ -700,6 +1271,7 @@ export class WasmAIMClient {
         break;
       case 'OnConnectSuccess':
         this.lastHeartbeatAt = Date.now();
+        this.connectedAt = Date.now();
         this.lastError = '';
         this.setState('connected');
         this.resolveConnectionWaiters();
@@ -722,24 +1294,63 @@ export class WasmAIMClient {
       case 'OnRecvOfflineNewMessage':
       case 'OnRecvOnlineOnlyMessage': {
         const message = typeof event.data === 'string' ? parseJson<SdkMsg>(event.data) : undefined;
-        if (message) this.emit('message', this.mapMessage(message, 'received'));
+        if (message) {
+          const mapped = this.mapMessage(message, 'received');
+          this.rememberReceived(message);
+          this.emit('message', mapped);
+        }
         break;
       }
       case 'OnRecvNewMessages':
       case 'OnRecvOfflineNewMessages': {
         const list = typeof event.data === 'string' ? parseJson<SdkMsg[]>(event.data) : undefined;
-        (list ?? []).forEach((item) => this.emit('message', this.mapMessage(item, 'received')));
+        (list ?? []).forEach((item) => {
+          const mapped = this.mapMessage(item, 'received');
+          this.rememberReceived(item);
+          // 之前打开过会话会缓存 unreadCount=0 的本地覆盖值；收到对方新消息后必须失效，
+          // 否则会被旧的 0 永久盖住，会话列表角标不再出现。
+          if (mapped.sendID !== this.currentUser?.userID) {
+            const conversationID = this.conversationIDOf(mapped);
+            if (conversationID) this.clearUnreadOverride(conversationID);
+          }
+          this.emit('message', mapped);
+        });
         break;
       }
+      case 'OnNewRecvMessageRevoked':
+      case 'OnRecvMessageRevoked': {
+        const raw = typeof event.data === 'string' ? event.data : JSON.stringify(event.data ?? '');
+        let parsed: unknown = null;
+        try {
+          parsed = parseJson<unknown>(raw);
+          if (typeof parsed === 'string') parsed = parseJson<unknown>(parsed);
+        } catch { parsed = null; }
+        if (parsed && typeof parsed === 'object') {
+          const rev = parsed as { clientMsgID?: string; serverMsgID?: string; msgID?: string };
+          if (rev.clientMsgID || rev.serverMsgID || rev.msgID) {
+            this.emit('messageRevoked', { clientMsgID: rev.clientMsgID || '', serverMsgID: rev.serverMsgID || rev.msgID || '' });
+          }
+        } else {
+          const id = raw.replace(/^"|"$/g, '').trim();
+          if (id) this.emit('messageRevoked', { clientMsgID: id, serverMsgID: id });
+        }
+        break;
+      }
+      // 登录连接成功后 SDK 才拉取离线消息/会话；本地库可能先为空，需通知当前聊天页重新拉取历史
+      case 'OnSyncServerStart':
+        break;
+      case 'OnSyncServerFinish':
+        this.emit('syncFinished', Boolean(event.data));
+        break;
+      case 'OnSyncServerFailed':
+        break;
       case 'OnNewConversation':
       case 'OnConversationChanged': {
         const list = typeof event.data === 'string' ? parseJson<SdkConversation[]>(event.data) : undefined;
-        const conversations = (list ?? []).map((item) => this.mapConversation(item));
+        const conversations = (list ?? []).map((raw) => this.mapConversation(raw));
+        // 只推送一次事件；会话列表查询 getConversations 会统一补齐缺失的最新消息预览，
+        // 避免一次会话变更触发两轮 invalidation 和重复的历史回查、拖慢会话切换。
         conversations.forEach((item) => this.emit('conversation', item));
-        // 推送来的会话行同样可能缺正文：补齐后再推一次，避免列表停在“只有名称”。
-        void this.fillLatestPreviewFromHistory(conversations).then((changed) => {
-          changed.forEach((item) => this.emit('conversation', item));
-        });
         break;
       }
       default:
@@ -764,8 +1375,22 @@ export class WasmAIMClient {
   }
 
   private async goCall<T>(name: string, ...args: unknown[]): Promise<T> {
-    const result = await Promise.resolve(this.rawCall(name, ...args));
-    return unwrapGoResult<T>(result);
+    // 页面刷新后 React 可能先于 wasm 启动完成发起查询；这里统一等到内核初始化完成再调用，
+    // 避免把“内核还没加载完”误报成“wasm SDK 未就绪：某方法”。
+    if (!this.sdkReady) await this.ensureSdk();
+    try {
+      const result = await Promise.resolve(this.rawCall(name, ...args));
+      return unwrapGoResult<T>(result);
+    } catch (error) {
+      if (error instanceof AIMError) throw error;
+      // Go wasm 侧 reject 的是 {errCode, errMsg} 普通对象，统一转成 AIMError，
+      // 否则页面只能拿到非 Error 对象、只能显示“未知错误”
+      const payload = error as { errCode?: number; errMsg?: string } | null | undefined;
+      if (payload && typeof payload === 'object' && typeof payload.errMsg === 'string') {
+        throw new AIMError(`${payload.errMsg}${payload.errCode ? ` (${payload.errCode})` : ''}`, payload.errCode ?? -1);
+      }
+      throw error;
+    }
   }
 
   private absoluteApiURL(): string {
@@ -785,6 +1410,10 @@ export class WasmAIMClient {
     // 历史消息里 Go 侧常把 content 置空、正文放在 textElem/pictureElem 等结构体内，
     // 所以 content 为空时必须回退到 elem 取值，否则气泡显示空白。
     const content = raw.content || elemContent(raw);
+    const rawStatus = Number(raw.status ?? 0);
+    // Go SDK 本地库把发送失败的消息 status 记为 3（MsgStatusSendFailed）。
+    // 历史分页必须保留该状态，否则刷新/重新进入会话后拒收消息会伪装成已送达。
+    const failed = rawStatus === 3 || (rawStatus === 0 && status === 'failed');
     return {
       clientMsgID: raw.clientMsgID ?? '',
       serverMsgID: raw.serverMsgID || undefined,
@@ -798,8 +1427,27 @@ export class WasmAIMClient {
       content: bytesToBase64(encodeMessageText(content)),
       seq: Number(raw.seq) || undefined,
       sendTime: Number(raw.sendTime) || Number(raw.createTime) || Date.now(),
-      status,
+      status: failed ? 'failed' : status,
+      error: failed ? (loadSendFailure(raw.clientMsgID ?? '') ?? '发送失败') : undefined,
     };
+  }
+
+  private rememberReceived(message: SdkMsg): void {
+    const preview = this.latestPreviewOfSdkMsg(message);
+    if (!preview) return;
+    const conversationID = this.conversationIDOf(message);
+    if (conversationID) {
+      this.rememberLatest(conversationID, preview);
+      // 已读清零的本地覆盖只应作用于当前已读时刻；收到对方新消息后必须失效，否则会话列表永远不显示未读角标
+      if (this.currentUser && message.sendID !== this.currentUser.userID) {
+        const override = this.conversationOverrides.get(conversationID);
+        if (override && override.unreadCount !== undefined) {
+          const next = { ...override };
+          delete next.unreadCount;
+          this.conversationOverrides.set(conversationID, next);
+        }
+      }
+    }
   }
 
   private mapConversation(raw: SdkConversation): Conversation {
@@ -807,16 +1455,13 @@ export class WasmAIMClient {
     if (raw.latestMsg) latest = parseJson<SdkMsg>(raw.latestMsg);
     const type = Number(latest?.contentType ?? 0);
     const content = latest ? (latest.content || elemContent(latest)) : '';
-    if (type && content.trim()) previewCache.set(raw.conversationID, { contentType: type, content });
-    const cached = previewCache.get(raw.conversationID);
-    // 会话行的 latestMsg 被 SDK 覆盖成“只有类型、没有正文”时，用缓存里的预览兜底，
-    // 避免刚显示出来的最新消息又被清空。
-    const usableFromRow = Boolean(type && content.trim());
-    return {
+    const rowTime = Number(raw.latestMsgSendTime ?? 0);
+    const conversation: Conversation = {
       conversationID: raw.conversationID,
       unreadCount: Number(raw.unreadCount ?? 0),
       isPinned: Boolean(raw.isPinned),
       recvMsgOpt: Number(raw.recvMsgOpt ?? 0),
+      draftText: raw.draftText || undefined,
       msgInfo: latest ? {
         serverMsgID: latest.serverMsgID,
         clientMsgID: latest.clientMsgID,
@@ -825,13 +1470,26 @@ export class WasmAIMClient {
         recvID: latest.recvID,
         groupID: latest.groupID,
         senderName: latest.senderNickname,
-        latestMsgRecvTime: Number(raw.latestMsgSendTime ?? 0),
-        contentType: usableFromRow ? type : (cached?.contentType ?? type),
-        content: usableFromRow ? content : (cached?.content ?? ''),
+        latestMsgRecvTime: rowTime,
+        contentType: type,
+        content,
+        failed: Number(latest?.status) === 3 || undefined,
       } : undefined,
       displayName: raw.showName || raw.conversationID,
       faceURL: raw.faceURL || '',
     };
+    const ov = this.conversationOverrides.get(raw.conversationID);
+    if (ov) {
+      if (ov.isPinned !== undefined) conversation.isPinned = ov.isPinned;
+      if (ov.recvMsgOpt !== undefined) conversation.recvMsgOpt = ov.recvMsgOpt;
+      if (ov.draftText !== undefined) conversation.draftText = ov.draftText || undefined;
+      if (ov.unreadCount !== undefined) conversation.unreadCount = ov.unreadCount;
+    }
+    // 会话行正文可用时也记入覆盖表（时间更旧则不会覆盖已有更新记录）
+    const rowPreview = latest ? this.latestPreviewOfSdkMsg(latest, rowTime) : null;
+    const override = rowPreview ? this.rememberLatest(raw.conversationID, rowPreview) : this.latestOverrides.get(raw.conversationID);
+    if (override) this.applyLatestPreview(conversation, override);
+    return conversation;
   }
 
   private async request<T>(path: string, body: unknown): Promise<T> {
@@ -851,6 +1509,36 @@ function parseJson<T>(value: string | undefined): T | undefined {
   try { return JSON.parse(value) as T; } catch { return undefined; }
 }
 
+/** 返回可尝试的对象存储上传地址：同源代理优先，其次原始地址。 */
+function uploadURLCandidates(raw: string): string[] {
+  try {
+    const url = new URL(raw, window.location.origin);
+    if (url.origin === window.location.origin) return [raw];
+    const proxied = `${window.location.origin}/rustfs${url.pathname}${url.search}`;
+    return [proxied, raw];
+  } catch {
+    return [raw];
+  }
+}
+
+function describeUploadError(error: unknown): string {
+  if (error instanceof AIMError) return error.message;
+  if (error && typeof error === 'object') {
+    const e = error as { response?: { status?: number; data?: { message?: string } }; message?: string; code?: string };
+    if (e.response?.status) return `HTTP ${e.response.status}${e.response.data?.message ? `：${e.response.data.message}` : ''}`;
+    if (e.message === 'Network Error') return '无法连接对象存储（可能是跨源被拦截或存储服务未启动）';
+    if (e.message) return e.message;
+  }
+  return String(error);
+}
+
+/** 按发送时间升序排序（seq 在部分 wasm 发送路径下是 0，不能作为主排序键） */
+function compareMessages(a: MessageData, b: MessageData): number {
+  const byTime = a.sendTime - b.sendTime;
+  if (byTime !== 0) return byTime;
+  return (a.seq ?? 0) - (b.seq ?? 0);
+}
+
 /** 从 MsgStruct 的各 *Elem 字段反推正文（content 为空时兜底）。 */
 function elemContent(raw: SdkMsg): string {
   const pickObj = (v?: Record<string, unknown>) => (v ? JSON.stringify(v) : '');
@@ -863,6 +1551,20 @@ function elemContent(raw: SdkMsg): string {
     case 103: return pickObj(raw.soundElem);
     case 104: return pickObj(raw.videoElem);
     case 105: return pickObj(raw.fileElem);
+    case 123:
+    case 124: return pickObj(raw.callRecordElem);
+    case 106: {
+      const at = raw.atTextElem as { text?: string; atUserList?: string[] } | undefined;
+      return at ? JSON.stringify({ text: at.text || '', atUserList: at.atUserList || [] }) : '';
+    }
+    case 110: {
+      const custom = raw.customElem as { data?: string } | undefined;
+      return String(custom?.data ?? '');
+    }
+    case 114: {
+      const quote = raw.quoteElem as Record<string, unknown> | undefined;
+      return quote ? JSON.stringify(quote) : '';
+    }
     default: return '';
   }
 }
@@ -890,8 +1592,13 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
-async function sha256(file: File): Promise<string> {
+async function sha256(file: File): Promise<string | undefined> {
+  // 非安全上下文（如通过局域网 http://192.168.x.x 打开前端）没有 crypto.subtle
+  if (!globalThis.crypto?.subtle) return undefined;
   const buffer = await file.arrayBuffer();
   const digest = await crypto.subtle.digest('SHA-256', buffer);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+
+

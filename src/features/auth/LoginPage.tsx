@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert, Box, Button, CircularProgress, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
@@ -17,7 +17,12 @@ export function LoginPage() {
   const [token, setToken] = useState('');
   const [tokenUserID, setTokenUserID] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => {
+    // 自动恢复会话失败被送回登录页时，把原因带过来展示一次。
+    // StrictMode 下初始化函数会被调用两次，所以这里只读不删，统一在 effect 里清理。
+    return sessionStorage.getItem('aim.loginNotice') || '';
+  });
+  useEffect(() => { sessionStorage.removeItem('aim.loginNotice'); }, []);
 
   const canSubmit = mode === 'broker' ? Boolean(userID.trim()) : Boolean(token.trim());
 
@@ -102,7 +107,7 @@ export function LoginPage() {
               </Button>
               {busy && (
                 <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>
-                  正在加载 36MB 内核并连接网关，通常 10–30 秒；超过 25 秒会自动报超时，不会一直转圈。
+                  正在连接网关并同步会话，通常几秒内完成；超过 25 秒会自动报超时，不会一直转圈。
                 </Typography>
               )}
             </Stack>

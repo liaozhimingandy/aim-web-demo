@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AppBar, Avatar, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText,
-  Menu, MenuItem, Snackbar, Toolbar, Tooltip, Typography, useMediaQuery, useTheme, Alert, Badge, Button,
+  AppBar, Avatar, Badge, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText,
+  Menu, MenuItem, Snackbar, Toolbar, Tooltip, Typography, useMediaQuery, useTheme, Alert, Button,
 } from '@mui/material';
-import { ChatBubbleOutlined, GroupOutlined, PeopleOutlined, PersonOutlined, SettingsOutlined, DarkModeOutlined, LightModeOutlined, Menu as MenuIcon, Logout, BugReport, Wifi, WifiOff } from '@mui/icons-material';
+import {
+  ChatBubbleOutlined, GroupOutlined, PeopleOutlined, PersonOutlined, SettingsOutlined, DarkModeOutlined, LightModeOutlined,
+  BrightnessAutoOutlined, Menu as MenuIcon, Logout, BugReport, Wifi, WifiOff, SearchOutlined,
+} from '@mui/icons-material';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { aimClient, AIM_TRANSPORT_LABEL } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
@@ -11,6 +14,11 @@ import { useRuntimeStore } from '../../stores/runtime';
 import { useUiStore } from '../../stores/ui';
 import { ENABLE_DEVTOOLS } from '../../config';
 import { CallProvider } from '../../features/calls/CallProvider';
+import { GlobalSearchDialog } from '../../features/search/GlobalSearchDialog';
+import { conversationPreview } from '../../utils/messagePreview';
+import { directConversationID, groupConversationID } from '../../utils/conversation';
+import { decodeMessageText } from '../../services/aim-client/protocol';
+import { clearAllDrafts } from '../../utils/drafts';
 
 const nav = [
   { label: '消息', path: '/app/conversations', icon: <ChatBubbleOutlined /> },
@@ -31,19 +39,69 @@ export function AppShell() {
   const connection = useRuntimeStore((s) => s.connection);
   const setConnection = useRuntimeStore((s) => s.setConnection);
   const setDiagnostics = useRuntimeStore((s) => s.setDiagnostics);
-  const { themeMode, toggleTheme } = useUiStore();
+  const totalUnread = useRuntimeStore((s) => s.totalUnread);
+  const setTotalUnread = useRuntimeStore((s) => s.setTotalUnread);
+  const themeMode = useUiStore((s) => s.themeMode);
+  const setThemeMode = useUiStore((s) => s.setThemeMode);
   const [drawer, setDrawer] = useState(false);
   const [anchor, setAnchor] = useState<null | HTMLElement>(null);
   const [toast, setToast] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const notifiedRef = useRef<Set<string>>(new Set());
+
+  const refreshUnread = useCallback(async () => {
+    try {
+      const conversations = await aimClient.getConversations();
+      const sum = conversations.reduce((acc, c) => acc + (c.recvMsgOpt === 2 ? 0 : c.unreadCount || 0), 0);
+      setTotalUnread(sum);
+    } catch {
+      const fromSdk = await aimClient.getTotalUnread().catch(() => 0);
+      setTotalUnread(fromSdk);
+    }
+  }, [setTotalUnread]);
 
   useEffect(() => {
-    const offConn = aimClient.subscribeEvents('connection', (state) => { setConnection(state); setDiagnostics({ lastHeartbeatAt: aimClient.lastHeartbeatAt, lastError: aimClient.lastError }); });
+    if (!user) return undefined;
+    void refreshUnread();
+    const offConn = aimClient.subscribeEvents('connection', (state) => {
+      setConnection(state);
+      setDiagnostics({ lastHeartbeatAt: aimClient.lastHeartbeatAt, lastError: aimClient.lastError });
+      if (state === 'connected') void refreshUnread();
+    });
     const offBeat = aimClient.subscribeEvents('heartbeat', (at) => { setDiagnostics({ lastHeartbeatAt: at }); });
     const offErr = aimClient.subscribeEvents('error', (message) => { setToast(message); setDiagnostics({ lastError: message }); });
-    // 被踢下线时只清本地会话：token 本身仍可能有效，调用 logout 会把服务端 token 一并作废，导致再用同一 token 登录报 1507
-    const offKick = aimClient.subscribeEvents('kick', (message) => { setToast(message); aimClient.clearSession(); navigate('/login'); });
-    return () => { offConn(); offBeat(); offErr(); offKick(); };
-  }, [navigate, setConnection, setDiagnostics]);
+    const offKick = aimClient.subscribeEvents('kick', (message) => { setToast(message); sessionStorage.setItem('aim.loginNotice', message || '账号已在其他窗口或设备登录，请重新登录'); aimClient.clearSession(); navigate('/login'); });
+    const offConversation = aimClient.subscribeEvents('conversation', () => { void refreshUnread(); });
+    const offMessage = aimClient.subscribeEvents('message', (message) => {
+      void refreshUnread();
+      void handleIncomingNotification(message);
+    });
+    // 多标签页同步：任一标签退出登录清空 aim.session 后，其余标签立即清理运行时状态并回到登录页
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'aim.session' && !e.newValue) {
+        aimClient.clearSession();
+        navigate('/login', { replace: true });
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => { offConn(); offBeat(); offErr(); offKick(); offConversation(); offMessage(); window.removeEventListener('storage', onStorage); };
+  }, [navigate, setConnection, setDiagnostics, refreshUnread, user]);
+
+  useEffect(() => {
+    document.title = totalUnread > 0 ? `(${totalUnread}) AIM` : 'AIM';
+  }, [totalUnread]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+      if (e.key === 'Escape') setSearchOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     if (mobile) setDrawer(false);
@@ -53,17 +111,60 @@ export function AppShell() {
   if (!ready) return null;
   if (!user) return null;
   const connected = connection === 'connected';
+
+  const handleIncomingNotification = async (message: { clientMsgID?: string; sendID: string; groupID?: string; recvID?: string; sendTime?: number; contentType: number; content: string; senderNickname?: string }) => {
+    if (message.sendID === user.userID) return;
+    // 同一消息重投/离线补偿只提醒一次；重连后补发的陈旧历史消息不再弹通知
+    const dedupeKey = message.clientMsgID || `${message.sendID}-${message.sendTime}-${message.contentType}`;
+    if (notifiedRef.current.has(dedupeKey)) return;
+    if (message.sendTime && Date.now() - message.sendTime > 5 * 60 * 1000) return;
+    notifiedRef.current.add(dedupeKey);
+    if (notifiedRef.current.size > 300) {
+      const oldest = notifiedRef.current.values().next().value;
+      if (oldest) notifiedRef.current.delete(oldest);
+    }
+    const cid = message.groupID ? groupConversationID(message.groupID) : directConversationID(message.sendID, message.recvID || user.userID);
+    const current = new URLSearchParams(location.search).get('c');
+    const activeNow = current === cid && document.hasFocus() && !document.hidden;
+    if (activeNow) return;
+    const prefs = useUiStore.getState();
+    const conversations = await aimClient.getConversations().catch(() => []);
+    const conv = conversations.find((item) => item.conversationID === cid);
+    if (conv?.recvMsgOpt === 2) return;
+    if (prefs.soundEnabled) playNotificationSound();
+    if (prefs.notifyEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        const body = prefs.notifyPreview
+          ? (conversationPreview(message.contentType, decodeMessageText(message.content), user.userID) || '你收到一条新消息')
+          : '你收到一条新消息';
+        const title = prefs.notifyPreview
+          ? (conv?.displayName || message.senderNickname || message.sendID)
+          : 'AIM';
+        const notification = new Notification(title, { body, tag: cid, icon: '/favicon.ico' });
+        notification.onclick = () => { window.focus(); navigate(`/app/conversations?c=${encodeURIComponent(cid)}`); notification.close(); };
+      } catch { /* 浏览器不支持通知时忽略 */ }
+    }
+  };
+
   const content = (
     <>
       <Toolbar sx={{ px: 2 }}>
         <Typography variant="h6" sx={{ fontWeight: 800, letterSpacing: -0.5, flexGrow: 1 }}>AIM</Typography>
-        <Tooltip title={themeMode === 'light' ? '深色模式' : '浅色模式'}><IconButton onClick={toggleTheme}>{themeMode === 'light' ? <DarkModeOutlined /> : <LightModeOutlined />}</IconButton></Tooltip>
+        <Tooltip title="全局搜索 (Ctrl/Cmd + K)"><IconButton onClick={() => setSearchOpen(true)}><SearchOutlined /></IconButton></Tooltip>
+        <Tooltip title={`主题：${themeMode === 'light' ? '浅色' : themeMode === 'dark' ? '深色' : '跟随系统'}（点击切换）`}>
+          <IconButton onClick={() => setThemeMode(themeMode === 'light' ? 'dark' : themeMode === 'dark' ? 'system' : 'light')}>
+            {themeMode === 'light' ? <LightModeOutlined /> : themeMode === 'dark' ? <DarkModeOutlined /> : <BrightnessAutoOutlined />}
+          </IconButton>
+        </Tooltip>
       </Toolbar>
       <Divider />
       <List dense sx={{ px: 1, py: 1.5 }}>
         {nav.map((item) => (
           <ListItemButton key={item.path} selected={location.pathname === item.path} onClick={() => navigate(item.path)} sx={{ borderRadius: 2, mb: 0.5 }}>
-            <ListItemIcon sx={{ minWidth: 38 }}>{item.icon}</ListItemIcon><ListItemText primary={item.label} />
+            <ListItemIcon sx={{ minWidth: 38 }}>
+              {item.path === '/app/conversations' && totalUnread > 0 ? <Badge badgeContent={totalUnread} color="error" max={99}>{item.icon}</Badge> : item.icon}
+            </ListItemIcon>
+            <ListItemText primary={item.label} slotProps={{ primary: { sx: { fontWeight: location.pathname === item.path ? 650 : 500 } } }} />
           </ListItemButton>
         ))}
         {ENABLE_DEVTOOLS && <><Divider sx={{ my: 1 }} /><ListItemButton selected={location.pathname === '/dev-tools'} onClick={() => navigate('/dev-tools')} sx={{ borderRadius: 2 }}><ListItemIcon sx={{ minWidth: 38 }}><BugReport /></ListItemIcon><ListItemText primary="测试控制台" /></ListItemButton></>}
@@ -81,16 +182,49 @@ export function AppShell() {
       </Box>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
         <MenuItem onClick={() => { setAnchor(null); navigate('/app/profile'); }}>个人资料</MenuItem>
-        <MenuItem onClick={async () => { setAnchor(null); await aimClient.logout(); navigate('/login'); }}><ListItemIcon><Logout fontSize="small" /></ListItemIcon>退出登录</MenuItem>
+        <MenuItem onClick={() => { setAnchor(null); navigate('/app/settings'); }}>设置</MenuItem>
+        <MenuItem onClick={async () => { setAnchor(null); clearAllDrafts(); await aimClient.logout(); navigate('/login'); }}><ListItemIcon><Logout fontSize="small" /></ListItemIcon>退出登录</MenuItem>
       </Menu>
     </>
   );
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
-      {mobile ? <AppBar position="fixed" color="inherit" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}><Toolbar><IconButton edge="start" onClick={() => setDrawer(true)}><MenuIcon /></IconButton><Typography style={{ fontWeight: 700 }} sx={{ flexGrow: 1 }}>AIM</Typography></Toolbar></AppBar> : null}
+      {mobile ? (
+        <AppBar position="fixed" color="inherit" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
+          <Toolbar>
+            <IconButton edge="start" aria-label="打开导航菜单" onClick={() => setDrawer(true)}><MenuIcon /></IconButton>
+            <Typography style={{ fontWeight: 700 }} sx={{ flexGrow: 1 }}>AIM{totalUnread > 0 ? `（${totalUnread}）` : ''}</Typography>
+            <IconButton aria-label="全局搜索" onClick={() => setSearchOpen(true)}><SearchOutlined /></IconButton>
+          </Toolbar>
+        </AppBar>
+      ) : null}
       <Drawer variant={mobile ? 'temporary' : 'permanent'} open={mobile ? drawer : true} onClose={() => setDrawer(false)} sx={{ width, flexShrink: 0, '& .MuiDrawer-paper': { width, boxSizing: 'border-box', borderRight: '1px solid', borderColor: 'divider' } }}>{content}</Drawer>
       <Box component="main" sx={{ flexGrow: 1, minWidth: 0, pt: mobile ? 7 : 0 }}><CallProvider><Outlet /></CallProvider></Box>
+      <GlobalSearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
       <Snackbar open={Boolean(toast)} autoHideDuration={5000} onClose={() => setToast('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}><Alert severity="warning" onClose={() => setToast('')}>{toast}</Alert></Snackbar>
     </Box>
   );
 }
+
+function playNotificationSound(): void {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + 0.26);
+    window.setTimeout(() => void ctx.close().catch(() => undefined), 500);
+  } catch { /* 自动播放限制下忽略 */ }
+}
+
+
+
+
+
