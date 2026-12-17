@@ -33,6 +33,10 @@ interface SdkMsg {
   customElem?: Record<string, unknown>;
   quoteElem?: Record<string, unknown>;
   atTextElem?: Record<string, unknown>;
+  mergeElem?: Record<string, unknown>;
+  isRead?: boolean;
+  attachedInfo?: string;
+  hasReadTime?: number;
 }
 
 /** sdk_struct.LocalConversation 的 JSON 形态 */
@@ -119,6 +123,8 @@ function buildSendElem(contentType: number, payload: string): Partial<SdkMsg> {
       return { customElem: { data: payload, description: str(obj.description) || 'sticker', extension: str(obj.extension) || 'sticker' } };
     case 106:
       return { atTextElem: { text: str(obj.text) || payload, atUserList: Array.isArray(obj.atUserList) ? obj.atUserList : [] } };
+    case 107:
+      return { mergeElem: obj };
     default:
       return {};
   }
@@ -889,6 +895,19 @@ export class WasmAIMClient {
     });
   }
 
+  /** 服务端好友个性化：备注、置顶、Ex（对应 SDK UpdateFriends / Server update_friends） */
+  async updateFriendProfile(friendUserID: string, patch: { remark?: string; isPinned?: boolean; ex?: string }): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    const req: Record<string, unknown> = {
+      ownerUserID: this.currentUser.userID,
+      friendUserIDs: [friendUserID],
+    };
+    if (patch.remark !== undefined) req.remark = patch.remark.trim();
+    if (patch.isPinned !== undefined) req.isPinned = patch.isPinned;
+    if (patch.ex !== undefined) req.ex = patch.ex;
+    await this.request('/friend/update_friends', req);
+  }
+
   // ---------- 群组管理 ----------
   async updateGroup(groupID: string, patch: { groupName?: string; faceURL?: string; introduction?: string; notification?: string }): Promise<void> {
     const groupInfoForSet: Record<string, unknown> = { groupID };
@@ -911,8 +930,116 @@ export class WasmAIMClient {
     await this.request('/group/set_group_member_info', { members: [{ groupID, userID, roleLevel }] });
   }
 
+  /** 群主转让：优先走 SDK transferGroupOwner（Go 内核 + Server /group/transfer_group） */
+  async transferGroupOwner(groupID: string, newOwnerUserID: string): Promise<void> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    if (!groupID || !newOwnerUserID) throw new AIMError('群聊或新群主不能为空');
+    await this.goCall('transferGroupOwner', genOperationID(), groupID, newOwnerUserID);
+  }
+
   async inviteGroupMembers(groupID: string, userIDs: string[], reason = ''): Promise<void> {
     await this.request('/group/invite_user_to_group', { groupID, reason, invitedUserIDs: userIDs });
+  }
+
+  // ---------- 输入状态（走 SDK ChangeInputStates / GetInputStates） ----------
+  async changeInputState(conversationID: string, focus: boolean): Promise<void> {
+    if (!this.currentUser) return;
+    await this.goCall('changeInputStates', genOperationID(), conversationID, Boolean(focus));
+  }
+
+  async getInputStates(conversationID: string, userID: string): Promise<number[]> {
+    if (!this.currentUser || !conversationID || !userID) return [];
+    const raw = await this.goCall<number[] | string>('getInputStates', genOperationID(), conversationID, userID);
+    const parsed = typeof raw === 'string' ? parseJson<number[]>(raw) : raw;
+    return Array.isArray(parsed) ? parsed.map((n) => Number(n)).filter((n) => Number.isFinite(n)) : [];
+  }
+
+  // ---------- 消息转发（走 SDK CreateForwardMessage / CreateMergerMessage） ----------
+  private async sendPreparedForward(created: SdkMsg, target: { recvID?: string; groupID?: string }): Promise<MessageData> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    if (this.state !== 'connected') throw new AIMError('消息服务未连接');
+    const isGroup = Boolean(target.groupID);
+    const clientMsgID = created.clientMsgID || genClientMsgID();
+    const sendTime = Date.now();
+    const sdkMsg: SdkMsg = {
+      ...created,
+      clientMsgID,
+      sendID: this.currentUser.userID,
+      recvID: target.recvID ?? '',
+      groupID: target.groupID ?? '',
+      sessionType: isGroup ? SESSION_GROUP : SESSION_SINGLE,
+      sendTime,
+      createTime: sendTime,
+      senderNickname: this.currentUser.nickname,
+      senderFaceUrl: this.currentUser.faceURL,
+    };
+    const sendApi = [102, 103, 104, 105].includes(Number(sdkMsg.contentType)) ? 'sendMessageNotOss' : 'sendMessage';
+    const raw = await this.goCall<string>(sendApi, genOperationID(), JSON.stringify(sdkMsg), target.recvID ?? '', target.groupID ?? '', '{}', false);
+    const resp = parseJson<SdkMsg>(raw) ?? ({} as SdkMsg);
+    const finalSendTime = Number(resp.sendTime) || sendTime;
+    // 只吸收服务端回执字段，保留 createForwardMessage/createMergerMessage 生成的内容与 elem，
+    // 避免发送回调里的空值/重编码 content 覆盖转发正文。
+    const finalMsg: SdkMsg = {
+      ...sdkMsg,
+      serverMsgID: resp.serverMsgID || sdkMsg.serverMsgID,
+      seq: Number(resp.seq) || sdkMsg.seq,
+      sendTime: finalSendTime,
+      createTime: finalSendTime,
+    };
+    const mapped = this.mapMessage(finalMsg, 'sent');
+    this.rememberLatest(this.conversationIDOf(mapped), {
+      contentType: mapped.contentType,
+      content: decodeMessageText(mapped.content) || mapped.content,
+      sendTime: finalSendTime,
+      clientMsgID: mapped.clientMsgID,
+      serverMsgID: mapped.serverMsgID,
+      sendID: mapped.sendID,
+      recvID: target.recvID,
+      groupID: target.groupID,
+      senderName: mapped.senderNickname,
+      sessionType: mapped.sessionType,
+    });
+    return { ...mapped, isRead: false, hasReadTime: undefined };
+  }
+
+  async forwardMessage(message: MessageData, target: { recvID?: string; groupID?: string }): Promise<MessageData> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    if (!target.recvID && !target.groupID) throw new AIMError('转发目标不能为空');
+    const source = this.toSdkMsg(message);
+    // SDK 要求只转发发送成功的消息（constant.MsgStatusSendSuccess = 2；1 是发送中）
+    source.status = 2;
+    const createdRaw = await this.goCall<string | SdkMsg>('createForwardMessage', genOperationID(), JSON.stringify(source));
+    const created = typeof createdRaw === 'string' ? parseJson<SdkMsg>(createdRaw) : createdRaw;
+    if (!created || !Number(created.contentType)) throw new AIMError('创建转发消息失败');
+    return this.sendPreparedForward(created, target);
+  }
+
+  async forwardMessages(messages: MessageData[], target: { recvID?: string; groupID?: string }, merged = true): Promise<MessageData[]> {
+    if (!this.currentUser) throw new AIMError('未登录');
+    if (!messages.length) return [];
+    if (messages.length === 1 || !merged) {
+      const result: MessageData[] = [];
+      for (const m of messages) result.push(await this.forwardMessage(m, target));
+      return result;
+    }
+    const sdkList = messages.map((m) => {
+      const sdk = this.toSdkMsg(m);
+      sdk.status = 2;
+      return sdk;
+    });
+    const summaries = messages.map((m) => {
+      const text = decodeMessageText(m.content) || '';
+      if (m.contentType === 102) return '[图片]';
+      if (m.contentType === 103) return '[语音]';
+      if (m.contentType === 104) return '[视频]';
+      if (m.contentType === 105) return '[文件]';
+      return (text || '[消息]').slice(0, 80);
+    });
+    const title = `${this.currentUser.nickname || this.currentUser.userID}的聊天记录`;
+    const createdRaw = await this.goCall<string | SdkMsg>('createMergerMessage', genOperationID(), JSON.stringify(sdkList), title, JSON.stringify(summaries));
+    const created = typeof createdRaw === 'string' ? parseJson<SdkMsg>(createdRaw) : createdRaw;
+    if (!created || !created.mergeElem) throw new AIMError('创建合并转发消息失败');
+    return [await this.sendPreparedForward(created, target)];
   }
 
   // ---------- 引用回复（走 SDK createQuoteMessage，不伪造协议字段） ----------
@@ -1336,6 +1463,33 @@ export class WasmAIMClient {
         }
         break;
       }
+      case 'OnRecvC2CReadReceipt': {
+        const list = typeof event.data === 'string' ? parseJson<Array<Record<string, unknown>>>(event.data) : undefined;
+        (Array.isArray(list) ? list : []).forEach((item) => {
+          const ids = Array.isArray(item.msgIDList) ? item.msgIDList.map((v) => String(v)).filter(Boolean) : [];
+          this.emit('readReceipt', {
+            userID: String(item.userID || ''),
+            msgIDList: ids,
+            readTime: Number(item.readTime) || Date.now(),
+            sessionType: Number(item.sessionType) || 1,
+          });
+        });
+        break;
+      }
+      case 'OnConversationUserInputStatusChanged': {
+        const raw = typeof event.data === 'string' ? parseJson<Record<string, unknown>>(event.data) : undefined;
+        if (raw) {
+          const platformIDs = Array.isArray(raw.platformIDs) ? raw.platformIDs.map((n) => Number(n)).filter((n) => Number.isFinite(n)) : [];
+          this.emit('typing', {
+            conversationID: String(raw.conversationID || ''),
+            userID: String(raw.userID || ''),
+            platformIDs,
+            active: platformIDs.length > 0,
+            updatedAt: Date.now(),
+          });
+        }
+        break;
+      }
       // 登录连接成功后 SDK 才拉取离线消息/会话；本地库可能先为空，需通知当前聊天页重新拉取历史
       case 'OnSyncServerStart':
         break;
@@ -1414,6 +1568,8 @@ export class WasmAIMClient {
     // Go SDK 本地库把发送失败的消息 status 记为 3（MsgStatusSendFailed）。
     // 历史分页必须保留该状态，否则刷新/重新进入会话后拒收消息会伪装成已送达。
     const failed = rawStatus === 3 || (rawStatus === 0 && status === 'failed');
+    const attach = parseJson<{ hasReadTime?: number }>(raw.attachedInfo || '') ?? {};
+    const hasReadTime = Number(raw.hasReadTime || attach.hasReadTime) || undefined;
     return {
       clientMsgID: raw.clientMsgID ?? '',
       serverMsgID: raw.serverMsgID || undefined,
@@ -1429,6 +1585,8 @@ export class WasmAIMClient {
       sendTime: Number(raw.sendTime) || Number(raw.createTime) || Date.now(),
       status: failed ? 'failed' : status,
       error: failed ? (loadSendFailure(raw.clientMsgID ?? '') ?? '发送失败') : undefined,
+      isRead: Boolean(raw.isRead || hasReadTime),
+      hasReadTime,
     };
   }
 
@@ -1561,6 +1719,7 @@ function elemContent(raw: SdkMsg): string {
       const custom = raw.customElem as { data?: string } | undefined;
       return String(custom?.data ?? '');
     }
+    case 107: return pickObj(raw.mergeElem);
     case 114: {
       const quote = raw.quoteElem as Record<string, unknown> | undefined;
       return quote ? JSON.stringify(quote) : '';

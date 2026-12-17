@@ -481,6 +481,16 @@ export class AIMClient {
     await this.request('/group/set_group_member_info', { members: [{ groupID, userID, roleLevel }] });
   }
   async inviteGroupMembers(_groupID: string, _userIDs: string[], _reason = ''): Promise<void> { /* runtime wasm */ }
+  async updateFriendProfile(_friendUserID: string, _patch: { remark?: string; isPinned?: boolean; ex?: string }): Promise<void> { /* runtime wasm */ }
+  async transferGroupOwner(_groupID: string, _newOwnerUserID: string): Promise<void> { /* runtime wasm */ }
+  async changeInputState(_conversationID: string, _focus: boolean): Promise<void> { /* runtime wasm */ }
+  async getInputStates(_conversationID: string, _userID: string): Promise<number[]> { return []; }
+  async forwardMessage(_message: MessageData, _target: { recvID?: string; groupID?: string }): Promise<MessageData> {
+    throw new AIMError('当前运行时未实现消息转发');
+  }
+  async forwardMessages(_messages: MessageData[], _target: { recvID?: string; groupID?: string }, _merged = true): Promise<MessageData[]> {
+    throw new AIMError('当前运行时未实现消息转发');
+  }
   async sendQuoteMessage(_input: { recvID?: string; groupID?: string; text: string; quoted: MessageData; clientMsgID?: string }): Promise<MessageData> {
     throw new AIMError('当前运行时未实现引用回复');
   }

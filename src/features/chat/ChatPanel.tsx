@@ -7,6 +7,7 @@ import {
   AttachFile, ImageOutlined, Send, ArrowBack, PhoneOutlined, VideocamOutlined, KeyboardArrowDown, EmojiEmotionsOutlined,
   SearchOutlined, InfoOutlined, Close, Mic, ReplyOutlined, ContentCopyOutlined, DeleteOutlined, UndoOutlined,
   CheckBoxOutlined, InfoOutlined as DetailOutlined, StopCircleOutlined, VideoLibraryOutlined, AlternateEmail,
+  ForwardToInboxOutlined,
 } from '@mui/icons-material';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Conversation, MessageData, SearchMessageHit, UploadResult } from '../../types/aim';
@@ -18,6 +19,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useUiStore } from '../../stores/ui';
 import { MessageBubble } from '../../components/message/MessageBubble';
 import { EmojiPicker } from './EmojiPicker';
+import { ForwardDialog } from './ForwardDialog';
 import { conversationPeer, directConversationID, groupConversationID } from '../../utils/conversation';
 import {
   ContentType, NOTICE_LABELS, buildAtTextContent, buildPictureContent, buildFileContent, buildVideoContent, buildVoiceContentWithDuration,
@@ -90,6 +92,8 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [searchPerformed, setSearchPerformed] = useState(false);
+  const [forwardPlan, setForwardPlan] = useState<{ messages: MessageData[] } | null>(null);
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const enterToSend = useUiStore((s) => s.enterToSend);
   const showMessageTime = useUiStore((s) => s.showMessageTime);
   const showAvatars = useUiStore((s) => s.showAvatars);
@@ -121,9 +125,24 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   const activeConvRef = useRef(conversationID);
   activeConvRef.current = conversationID;
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
+  const typingIdleRef = useRef<number | null>(null);
+  const typingSentRef = useRef(false);
+  const typingLastAttemptRef = useRef(0);
+  const typingExpireRef = useRef<Map<string, number>>(new Map());
 
   const displayName = isGroup ? (groupName || conversation?.displayName || groupID) : (conversation?.displayName || otherID || '新会话');
   const faceURL = conversation?.faceURL;
+  const typingLabel = typingUsers.length > 0
+    ? (isGroup
+      ? `${typingUsers.map((uid) => groupMembers.find((m) => m.userID === uid)?.nickname || uid).join('、')} 正在输入…`
+      : '对方正在输入…')
+    : '';
+  const openForward = (list: MessageData[]) => {
+    const valid = list.filter(canForwardMessage);
+    setMenu(null);
+    if (valid.length === 0) { setNotice('所选消息不支持转发'); return; }
+    setForwardPlan({ messages: valid });
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -134,6 +153,11 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     setReplyTarget(null); setSelectMode(false); setSelected(new Set()); setMenu(null); setEmojiOpen(false); setConfirmAction(null);
     setSearchOpen(false); setSearchHits([]); setSearchKeyword(''); setSearchError(''); setSearchPerformed(false);
     setNotice(''); setUnreadAnchorID(''); setMention(null); setMentionIndex(0); setDetail(null);
+    setForwardPlan(null); setTypingUsers([]);
+    typingExpireRef.current.forEach((timer) => window.clearTimeout(timer));
+    typingExpireRef.current.clear();
+    if (typingIdleRef.current) { window.clearTimeout(typingIdleRef.current); typingIdleRef.current = null; }
+    typingSentRef.current = false;
     focusHandledRef.current = '';
     cursorRef.current = '';
     setNewBelow(0); setScrollDownVisible(false);
@@ -169,6 +193,44 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
           : m
       )));
     });
+    const offReceipt = aimClient.subscribeEvents('readReceipt', (info) => {
+      if (info.sessionType && info.sessionType !== 1) return;
+      const readIDs = new Set(info.msgIDList || []);
+      if (readIDs.size === 0) return;
+      setMessages((prev) => prev.map((m) => (
+        m.sendID === me.userID && readIDs.has(m.clientMsgID)
+          ? { ...m, isRead: true, hasReadTime: info.readTime || Date.now() }
+          : m
+      )));
+    });
+    const offTyping = aimClient.subscribeEvents('typing', (evt) => {
+      if (evt.conversationID !== conversationID || evt.userID === me.userID) return;
+      if (!evt.active) {
+        setTypingUsers((prev) => prev.filter((id) => id !== evt.userID));
+        const timer = typingExpireRef.current.get(evt.userID);
+        if (timer) { window.clearTimeout(timer); typingExpireRef.current.delete(evt.userID); }
+        return;
+      }
+      setTypingUsers((prev) => (prev.includes(evt.userID) ? prev : [...prev, evt.userID]));
+      const oldTimer = typingExpireRef.current.get(evt.userID);
+      if (oldTimer) window.clearTimeout(oldTimer);
+      const timer = window.setTimeout(() => {
+        setTypingUsers((prev) => prev.filter((id) => id !== evt.userID));
+        typingExpireRef.current.delete(evt.userID);
+      }, 11000);
+      typingExpireRef.current.set(evt.userID, timer);
+    });
+    // SDK 停止输入时不发回调；单聊轮询 GetInputStates，让“正在输入”能及时消失
+    const typingPoll = window.setInterval(() => {
+      if (isGroup || !otherID) return;
+      aimClient.getInputStates(conversationID, otherID).then((platformIDs) => {
+        setTypingUsers((prev) => {
+          const active = platformIDs.length > 0;
+          if (active) return prev.includes(otherID) ? prev : [...prev, otherID];
+          return prev.includes(otherID) ? prev.filter((id) => id !== otherID) : prev;
+        });
+      }).catch(() => undefined);
+    }, 2000);
     const off = aimClient.subscribeEvents('message', (message) => {
       const incomingConversation = message.groupID ? groupConversationID(message.groupID) : directConversationID(message.sendID, message.recvID || me.userID);
       if (incomingConversation !== conversationID) return;
@@ -205,8 +267,18 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
       cancelled = true;
       off();
       offRevoked();
+      offReceipt();
+      offTyping();
       offSync();
       offConnection();
+      window.clearInterval(typingPoll);
+      typingExpireRef.current.forEach((timer) => window.clearTimeout(timer));
+      typingExpireRef.current.clear();
+      if (typingIdleRef.current) { window.clearTimeout(typingIdleRef.current); typingIdleRef.current = null; }
+      if (typingSentRef.current) {
+        typingSentRef.current = false;
+        aimClient.changeInputState(conversationID, false).catch(() => undefined);
+      }
       if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
       stopRecordingCleanup();
     };
@@ -315,10 +387,36 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     setScrollDownVisible(false);
   };
 
+  const stopTyping = () => {
+    if (typingIdleRef.current) { window.clearTimeout(typingIdleRef.current); typingIdleRef.current = null; }
+    if (typingSentRef.current) {
+      typingSentRef.current = false;
+      aimClient.changeInputState(conversationID, false).catch(() => undefined);
+    }
+  };
+
+  const notifyTyping = (value: string) => {
+    if (!value.trim()) { stopTyping(); return; }
+    if (!typingSentRef.current) {
+      const now = Date.now();
+      if (now - typingLastAttemptRef.current < 2500) return;
+      typingLastAttemptRef.current = now;
+      typingSentRef.current = true;
+      aimClient.changeInputState(conversationID, true).catch(() => { typingSentRef.current = false; });
+    }
+    if (typingIdleRef.current) window.clearTimeout(typingIdleRef.current);
+    typingIdleRef.current = window.setTimeout(() => {
+      typingIdleRef.current = null;
+      typingSentRef.current = false;
+      aimClient.changeInputState(conversationID, false).catch(() => undefined);
+    }, 5000);
+  };
+
   const updateText = (value: string) => {
     textRef.current = value;
     setText(value);
     setDraft(conversationID, value);
+    notifyTyping(value);
     if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
     draftTimerRef.current = window.setTimeout(() => {
       aimClient.setConversationDraft(conversationID, value).catch(() => undefined);
@@ -448,6 +546,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     autoScrollRef.current = true;
     setMessages((prev) => mergeMessage(prev, temp));
     if (contentType === 101) {
+      stopTyping();
       updateText('');
       setReplyTarget(null);
       setMention(null);
@@ -833,7 +932,9 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
         <Avatar src={faceURL} sx={{ width: 36, height: 36 }}>{displayName.slice(0, 1)}</Avatar>
         <Box sx={{ minWidth: 0, flexGrow: 1 }}>
           <Typography style={{ fontWeight: 650 }} noWrap>{displayName}</Typography>
-          <Typography variant="caption" color="text.secondary" noWrap>{isGroup ? `群聊 · ${groupID}` : `用户 ${otherID}`}</Typography>
+          <Typography data-testid="typing-indicator" variant="caption" color={typingLabel ? 'primary' : 'text.secondary'} sx={{ fontWeight: typingLabel ? 600 : 400 }} noWrap>
+            {typingLabel || (isGroup ? `群聊 · ${groupID}` : `用户 ${otherID}`)}
+          </Typography>
         </Box>
         <Tooltip title="搜索聊天记录"><IconButton aria-label="搜索聊天记录" size="small" onClick={() => { setSearchOpen(true); setSearchError(''); }}><SearchOutlined fontSize="small" /></IconButton></Tooltip>
         {!isGroup && otherID && (
@@ -850,6 +951,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
           <Typography variant="body2" sx={{ flexGrow: 1 }}>已选择 {selected.size} 条消息</Typography>
           <Button size="small" disabled={messages.length === 0} onClick={() => setSelected(new Set(messages.map((m) => m.clientMsgID)))}>全选</Button>
           <Button size="small" disabled={selected.size === 0} onClick={() => void copySelected()}>复制所选</Button>
+          <Button size="small" startIcon={<ForwardToInboxOutlined />} disabled={selected.size === 0} onClick={() => openForward(messages.filter((m) => selected.has(m.clientMsgID)))}>转发所选</Button>
           <Button size="small" color="error" disabled={selected.size === 0} onClick={() => askConfirm('delete', messages.filter((m) => selected.has(m.clientMsgID)))}>删除所选</Button>
           <Button size="small" onClick={() => { setSelectMode(false); setSelected(new Set()); }}>退出多选</Button>
         </Box>
@@ -907,6 +1009,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
                   selected={selected.has(m.clientMsgID)}
                   onToggleSelect={toggleSelect}
                   highlighted={highlightID === m.clientMsgID}
+                  showReadReceipt={!isGroup}
                 />
               </Fragment>
             );
@@ -1038,6 +1141,9 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
         {menu && (
           <MenuItem onClick={() => { setReplyTarget(menu.message); setMenu(null); }}><ListItemIcon><ReplyOutlined fontSize="small" /></ListItemIcon><ListItemText>回复</ListItemText></MenuItem>
         )}
+        {menu && canForwardMessage(menu.message) && (
+          <MenuItem onClick={() => openForward([menu.message])}><ListItemIcon><ForwardToInboxOutlined fontSize="small" /></ListItemIcon><ListItemText>转发</ListItemText></MenuItem>
+        )}
         {menu && (
           <MenuItem onClick={() => { setSelectMode(true); setSelected(new Set([menu.message.clientMsgID])); setMenu(null); }}><ListItemIcon><CheckBoxOutlined fontSize="small" /></ListItemIcon><ListItemText>多选</ListItemText></MenuItem>
         )}
@@ -1104,6 +1210,26 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
         </DialogContent>
         <DialogActions><Button onClick={() => setDetail(null)}>关闭</Button></DialogActions>
       </Dialog>
+
+      <ForwardDialog
+        open={Boolean(forwardPlan)}
+        messages={forwardPlan?.messages ?? []}
+        onClose={() => setForwardPlan(null)}
+        onDone={(target, count) => {
+          const targetCID = target.conversationID;
+          const countSent = count;
+          setForwardPlan(null);
+          setSelectMode(false);
+          setSelected(new Set());
+          setNotice(`已转发 ${countSent} 条消息至 ${target.name}`);
+          queryClient.invalidateQueries({ queryKey: ['conversations'] });
+          if (targetCID === conversationID) {
+            aimClient.getHistoryPage(conversationID, '', PAGE_SIZE).then((page) => {
+              if (page.messages.length) setMessages((prev) => page.messages.reduce((acc, item) => mergeMessage(acc, item), prev));
+            }).catch(() => undefined);
+          }
+        }}
+      />
 
       <Snackbar open={Boolean(notice)} autoHideDuration={2600} onClose={() => setNotice('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="info" onClose={() => setNotice('')} sx={{ py: 0.5 }}>{notice}</Alert>
@@ -1272,6 +1398,16 @@ function readVideoDuration(file: File): Promise<number> {
     video.onerror = () => { URL.revokeObjectURL(url); reject(new Error('读取视频信息失败')); };
     video.src = url;
   });
+}
+
+function canForwardMessage(m: MessageData): boolean {
+  if (!m || !m.contentType) return false;
+  if (m.status === 'sending' || m.status === 'failed') return false;
+  if (m.sessionType === 4) return false;
+  if (isNoticeType(m.contentType)) return false;
+  // 撤回、输入状态、引用、通话记录不具备可复制转发正文
+  if ([111, 113, 114, 123, 124].includes(m.contentType)) return false;
+  return true;
 }
 
 function messageKey(m: MessageData): string {

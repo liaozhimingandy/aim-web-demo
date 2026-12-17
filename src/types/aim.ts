@@ -23,6 +23,9 @@ export interface MessageData {
   status: 'sending' | 'sent' | 'failed' | 'received';
   error?: string;
   localOnly?: boolean;
+  /** 单聊已读回执（SDK 本地库 isRead / attachedInfo.hasReadTime 同步） */
+  isRead?: boolean;
+  hasReadTime?: number;
 }
 
 export interface HistoryPage {
@@ -62,6 +65,10 @@ export interface Friend {
   friendFaceURL: string;
   remark: string;
   createTime: number;
+  /** 服务端好友置顶（FriendInfo.isPinned） */
+  isPinned?: boolean;
+  /** 服务端好友扩展字段（FriendInfo.ex，当前无结构化业务语义） */
+  ex?: string;
 }
 
 export interface FriendRequest {
@@ -144,6 +151,10 @@ export interface AIMEventMap {
   conversation: Conversation;
   /** 内核任意事件的时间戳，用于诊断页展示「最近心跳」 */
   heartbeat: number;
+  /** 单聊已读回执（SDK OnRecvC2CReadReceipt） */
+  readReceipt: { userID: string; msgIDList: string[]; readTime: number; sessionType?: number };
+  /** 输入状态变化（SDK OnConversationUserInputStatusChanged） */
+  typing: { conversationID: string; userID: string; platformIDs: number[]; active: boolean; updatedAt: number };
 }
 
 export interface AIMClientOptions {

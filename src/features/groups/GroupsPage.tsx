@@ -4,12 +4,12 @@ import {
   Alert, Avatar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, InputAdornment,
   List, ListItem, ListItemAvatar, ListItemButton, ListItemText, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { GroupAdd, Logout, Search, DeleteForeverOutlined, PersonRemoveOutlined, PersonAddOutlined, ShieldOutlined, Close } from '@mui/icons-material';
+import { GroupAdd, Logout, Search, DeleteForeverOutlined, PersonRemoveOutlined, PersonAddOutlined, ShieldOutlined, Close, SwapHorizOutlined } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { groupConversationID } from '../../utils/conversation';
-import type { GroupMember } from '../../types/aim';
+import type { GroupInfo, GroupMember } from '../../types/aim';
 
 export function GroupsPage() {
   const me = useAuthStore((s) => s.user)!;
@@ -27,6 +27,7 @@ export function GroupsPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteIDs, setInviteIDs] = useState('');
   const [confirm, setConfirm] = useState<{ type: 'quit' | 'dismiss' | 'kick'; member?: GroupMember } | null>(null);
+  const [transferTarget, setTransferTarget] = useState<GroupMember | null>(null);
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => aimClient.getJoinedGroups() });
   const friends = useQuery({ queryKey: ['friends'], queryFn: () => aimClient.getFriends(), enabled: inviteOpen });
   const detail = (groups.data ?? []).find((g) => g.groupID === detailID) ?? null;
@@ -50,9 +51,9 @@ export function GroupsPage() {
     await qc.invalidateQueries({ queryKey: ['group-members', detailID] });
   };
 
-  const run = async (fn: () => Promise<void>, okMessage: string) => {
+  const run = async (fn: () => Promise<void>, okMessage: string, afterSuccess?: () => Promise<void>) => {
     setBusy(true); setActionError(''); setActionOk('');
-    try { await fn(); setActionOk(okMessage); await invalidate(); }
+    try { await fn(); setActionOk(okMessage); if (afterSuccess) await afterSuccess(); else await invalidate(); }
     catch (e) { setActionError(e instanceof Error ? e.message : '操作失败'); }
     finally { setBusy(false); }
   };
@@ -105,6 +106,27 @@ export function GroupsPage() {
   const setRole = async (m: GroupMember, roleLevel: number) => {
     if (!detailID) return;
     await run(async () => { await aimClient.setGroupMemberRole(detailID, m.userID, roleLevel); }, roleLevel === 60 ? '已设为管理员' : '已取消管理员');
+  };
+  const transferOwner = async () => {
+    const target = transferTarget;
+    setTransferTarget(null);
+    if (!detailID || !target) return;
+    await run(async () => {
+      await aimClient.transferGroupOwner(detailID, target.userID);
+    }, `群主已转让给 ${target.nickname || target.userID}`, async () => {
+      // 转让后服务端群信息缓存可能尚未过期，直接同步本地缓存里的群主/角色，
+      // 并只重新拉取成员列表（成员缓存会随转让即时失效），避免旧群信息把界面刷回“我是群主”。
+      qc.setQueryData<GroupInfo[]>(['groups'], (prev) => prev?.map((g) => (
+        g.groupID === detailID ? { ...g, ownerUserID: target.userID } : g
+      )));
+      qc.setQueryData<GroupInfo | undefined>(['group-detail', detailID], (prev) => (
+        prev ? { ...prev, ownerUserID: target.userID } : prev
+      ));
+      qc.setQueryData<GroupMember[]>(['group-members', detailID], (prev) => prev?.map((m) => (
+        m.userID === target.userID ? { ...m, roleLevel: 100 } : (m.userID === me.userID ? { ...m, roleLevel: 0 } : m)
+      )));
+      await qc.invalidateQueries({ queryKey: ['group-members', detailID] });
+    });
   };
 
   const filteredMembers = useMemo(() => {
@@ -208,6 +230,11 @@ export function GroupsPage() {
                         </Box>
                         {isMemberOwner && <Chip size="small" label="群主" color="primary" variant="outlined" />}
                         {isAdmin && <Chip size="small" label="管理员" variant="outlined" />}
+                        {isOwner && !isMemberOwner && !isMe && (
+                          <Tooltip title="转让群主">
+                            <span><IconButton aria-label="转让群主" size="small" color="warning" disabled={busy} onClick={() => setTransferTarget(m)}><SwapHorizOutlined fontSize="small" /></IconButton></span>
+                          </Tooltip>
+                        )}
                         {isOwner && !isMemberOwner && (
                           <Tooltip title={isAdmin ? '取消管理员' : '设为管理员'}>
                             <span><IconButton size="small" disabled={busy} onClick={() => void setRole(m, isAdmin ? 20 : 60)}><ShieldOutlined fontSize="small" /></IconButton></span>
@@ -257,6 +284,22 @@ export function GroupsPage() {
           </List>
         </DialogContent>
         <DialogActions><Button onClick={() => setInviteOpen(false)}>取消</Button><Button variant="contained" disabled={busy || !inviteIDs.trim()} onClick={() => void invite()}>发送邀请</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(transferTarget)} onClose={() => { if (!busy) setTransferTarget(null); }} fullWidth maxWidth="xs">
+        <DialogTitle>转让群主</DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="body2">
+            确定将群主转让给 <strong>{transferTarget?.nickname || transferTarget?.userID}</strong>？
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            转让后你将不再是群主，管理权限立即变更，此操作不可撤销。
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setTransferTarget(null)} disabled={busy}>取消</Button>
+          <Button variant="contained" color="warning" disabled={busy} onClick={() => void transferOwner()}>确认转让</Button>
+        </DialogActions>
       </Dialog>
 
       <Dialog open={Boolean(confirm)} onClose={() => setConfirm(null)} fullWidth maxWidth="xs">

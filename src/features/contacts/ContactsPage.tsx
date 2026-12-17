@@ -5,7 +5,7 @@ import {
   FormControl, IconButton, InputAdornment, InputLabel, List, ListItem, ListItemAvatar, ListItemButton, ListItemText,
   MenuItem, Select, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { PersonAdd, Search, ChatBubbleOutlined, Check, Close, GroupOutlined, PersonOutlined, ChevronRight, Star, StarBorder, PhoneOutlined, VideocamOutlined, DeleteOutlined, EditOutlined } from '@mui/icons-material';
+import { PersonAdd, Search, ChatBubbleOutlined, Check, Close, GroupOutlined, PersonOutlined, ChevronRight, Star, StarBorder, PhoneOutlined, VideocamOutlined, DeleteOutlined, EditOutlined, PushPin, PushPinOutlined } from '@mui/icons-material';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
@@ -116,6 +116,18 @@ export function ContactsPage() {
     finally { setDetailBusy(false); }
   };
 
+  const togglePin = async (f: Friend) => {
+    const next = !f.isPinned;
+    setDetailBusy(true); setDetailError(''); setDetailOk('');
+    try {
+      await aimClient.updateFriendProfile(f.friendUserID, { isPinned: next });
+      setSelectedFriend((prev) => prev && prev.friendUserID === f.friendUserID ? { ...prev, isPinned: next } : prev);
+      setDetailOk(next ? '已置顶好友（服务端已保存）' : '已取消置顶');
+      await qc.invalidateQueries({ queryKey: ['friends'] });
+    } catch (e) { setDetailError(e instanceof Error ? e.message : '置顶保存失败'); }
+    finally { setDetailBusy(false); }
+  };
+
   const saveLocalMeta = () => {
     if (!selectedFriend) return;
     updateMeta(selectedFriend.friendUserID, {
@@ -167,7 +179,8 @@ export function ContactsPage() {
   const localGroups = Array.from(new Set(allFriends.map((f) => metaMap[f.friendUserID]?.group).filter(Boolean))) as string[];
   const filteredFriends = allFriends.filter((f) => {
     if (groupFilter === 'star' && !metaMap[f.friendUserID]?.starred) return false;
-    if (groupFilter !== 'all' && groupFilter !== 'star' && metaMap[f.friendUserID]?.group !== groupFilter) return false;
+    if (groupFilter === 'pinned' && !f.isPinned) return false;
+    if (groupFilter !== 'all' && groupFilter !== 'star' && groupFilter !== 'pinned' && metaMap[f.friendUserID]?.group !== groupFilter) return false;
     return true;
   });
   const sections = useMemo(() => groupFriends(filteredFriends, filter, metaMap), [filteredFriends, filter, metaMap]);
@@ -194,6 +207,7 @@ export function ContactsPage() {
               <InputLabel>本地分组</InputLabel>
               <Select label="本地分组" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
                 <MenuItem value="all">全部好友</MenuItem>
+                <MenuItem value="pinned">📌 置顶好友（服务端）</MenuItem>
                 <MenuItem value="star">⭐ 特别关注</MenuItem>
                 {localGroups.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
               </Select>
@@ -235,7 +249,7 @@ export function ContactsPage() {
                 <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, flexGrow: 1 }}>联系人</Typography>
                 <Typography variant="caption" color="text.secondary">{filter || groupFilter !== 'all' ? `匹配 ${sections.reduce((n, s) => n + s.items.length, 0)} 人` : `${allFriends.length} 位好友`}</Typography>
               </Box>
-              {sections.length === 0 && <Box sx={{ py: 6, textAlign: 'center', color: 'text.secondary' }}><Typography>{filter ? '没有匹配的联系人' : groupFilter === 'star' ? '还没有特别关注的好友' : groupFilter !== 'all' ? '该分组暂无好友' : '还没有好友，点击右上角“添加朋友”'}</Typography></Box>}
+              {sections.length === 0 && <Box sx={{ py: 6, textAlign: 'center', color: 'text.secondary' }}><Typography>{filter ? '没有匹配的联系人' : groupFilter === 'pinned' ? '还没有置顶好友' : groupFilter === 'star' ? '还没有特别关注的好友' : groupFilter !== 'all' ? '该分组暂无好友' : '还没有好友，点击右上角“添加朋友”'}</Typography></Box>}
               {sections.map((section) => (
                 <Box key={section.letter} id={`contact-letter-${section.letter}`} sx={{ scrollMarginTop: 8 }}>
                   <Box
@@ -259,7 +273,7 @@ export function ContactsPage() {
                           <ListItemButton onClick={() => openFriend(f)} sx={{ py: 1 }}>
                             <ListItemAvatar><Avatar src={f.friendFaceURL} sx={{ width: 42, height: 42 }}>{display.slice(0, 1)}</Avatar></ListItemAvatar>
                             <ListItemText
-                              primary={<Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}><Typography variant="body2" style={{ fontWeight: 600 }} noWrap>{display}</Typography>{meta.starred && <Star sx={{ fontSize: 15, color: '#f5a623' }} />}{meta.group && <Chip size="small" label={meta.group} sx={{ height: 18, fontSize: 10 }} />}</Stack>}
+                              primary={<Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}><Typography variant="body2" style={{ fontWeight: 600 }} noWrap>{display}</Typography>{f.isPinned && <PushPin sx={{ fontSize: 14, color: 'primary.main' }} />}{meta.starred && <Star sx={{ fontSize: 15, color: '#f5a623' }} />}{meta.group && <Chip size="small" label={meta.group} sx={{ height: 18, fontSize: 10 }} />}</Stack>}
                               secondary={f.remark && f.friendNickname ? `${f.friendNickname} · ${f.friendUserID}` : `ID：${f.friendUserID}`}
                             />
                             <Tooltip title={meta.starred ? '取消特别关注' : '特别关注'}><IconButton size="small" aria-label={meta.starred ? '取消特别关注' : '特别关注'} onClick={(e) => toggleStar(f, e)}>{meta.starred ? <Star fontSize="small" sx={{ color: '#f5a623' }} /> : <StarBorder fontSize="small" />}</IconButton></Tooltip>
@@ -319,6 +333,7 @@ export function ContactsPage() {
               <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 好友资料
                 <Box sx={{ flexGrow: 1 }} />
+                <Tooltip title={friend.isPinned ? '取消置顶（服务端）' : '置顶好友（服务端同步）'}><span><IconButton size="small" aria-label={friend.isPinned ? '取消置顶' : '置顶好友'} disabled={detailBusy} onClick={() => void togglePin(friend)}>{friend.isPinned ? <PushPin color="primary" /> : <PushPinOutlined />}</IconButton></span></Tooltip>
                 <Tooltip title={meta.starred ? '取消特别关注' : '特别关注'}><IconButton size="small" onClick={() => toggleStar(friend)}>{meta.starred ? <Star sx={{ color: '#f5a623' }} /> : <StarBorder />}</IconButton></Tooltip>
                 <IconButton size="small" onClick={closeFriend}><Close fontSize="small" /></IconButton>
               </DialogTitle>
@@ -345,6 +360,11 @@ export function ContactsPage() {
                   <Button variant="contained" startIcon={<EditOutlined />} disabled={detailBusy || remarkDraft.trim().length > 32} onClick={() => void saveRemark(false)}>保存</Button>
                   <Button color="inherit" disabled={detailBusy || !friend.remark} onClick={() => void saveRemark(true)}>清空</Button>
                 </Stack>
+                <Box sx={{ mt: 1.25 }}>
+                  <Button size="small" variant="outlined" startIcon={friend.isPinned ? <PushPin /> : <PushPinOutlined />} disabled={detailBusy} onClick={() => void togglePin(friend)}>
+                    {friend.isPinned ? '取消置顶' : '置顶好友（服务端同步）'}
+                  </Button>
+                </Box>
                 <Divider sx={{ my: 2 }} />
                 <Typography variant="subtitle2" sx={{ mb: 0.5 }}>本地分组 / 标签 / 说明 <Chip size="small" label="仅当前浏览器本地保存" variant="outlined" sx={{ ml: 0.5 }} /></Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>当前 AIM 服务端未提供好友分组/标签字段，以下数据不会同步到其它设备，也不会展示给对方。</Typography>
@@ -395,8 +415,14 @@ function groupFriends(friends: Friend[], filter: string, metaMap: Record<string,
   const filtered = keyword
     ? friends.filter((f) => `${f.remark || ''} ${f.friendNickname || ''} ${f.friendUserID || ''} ${(metaMap[f.friendUserID]?.tags || []).join(' ')} ${metaMap[f.friendUserID]?.note || ''}`.toLowerCase().includes(keyword))
     : friends;
+  const pinned = filtered.filter((f) => f.isPinned);
+  const normal = filtered.filter((f) => !f.isPinned);
+  const sections: ContactSection[] = pinned.length > 0 ? [{
+    letter: '置顶',
+    items: [...pinned].sort((x, y) => collator.compare(x.remark || x.friendNickname || x.friendUserID, y.remark || y.friendNickname || y.friendUserID)),
+  }] : [];
   const buckets = new Map<string, Friend[]>();
-  for (const f of filtered) {
+  for (const f of normal) {
     const name = f.remark || f.friendNickname || f.friendUserID || '';
     const letter = initialOf(name);
     const list = buckets.get(letter) ?? [];
@@ -404,12 +430,12 @@ function groupFriends(friends: Friend[], filter: string, metaMap: Record<string,
     buckets.set(letter, list);
   }
   const order = [...INITIALS, '#'];
-  return [...buckets.entries()]
+  return sections.concat([...buckets.entries()]
     .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
     .map(([letter, items]) => ({
       letter,
       items: [...items].sort((x, y) => collator.compare(x.remark || x.friendNickname || x.friendUserID, y.remark || y.friendNickname || y.friendUserID)),
-    }));
+    })));
 }
 
 

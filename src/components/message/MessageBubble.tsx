@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import {
-  Avatar, Box, Button, Checkbox, CircularProgress, Dialog, IconButton, Link, Paper, Tooltip, Typography,
+  Avatar, Box, Button, Checkbox, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Link, Paper, Tooltip, Typography,
 } from '@mui/material';
 import {
   ArchiveOutlined, AudioFileOutlined, BrokenImageOutlined, CallOutlined, CodeOutlined, DescriptionOutlined, Download,
@@ -42,9 +42,11 @@ export interface MessageBubbleProps {
   showTime?: boolean;
   /** 收到的 @ 消息是否命中当前用户 */
   mentionMe?: boolean;
+  /** 是否显示单聊已读回执（仅自己发送成功的消息） */
+  showReadReceipt?: boolean;
 }
 
-export function MessageBubble({ message, mine, onRetry, showAvatar = true, showName = false, groupedWithPrev = false, onRequestMenu, selectMode = false, selected = false, onToggleSelect, highlighted = false, onLocateMessage, onLongPress, showTime = true, mentionMe = false }: MessageBubbleProps) {
+export function MessageBubble({ message, mine, onRetry, showAvatar = true, showName = false, groupedWithPrev = false, onRequestMenu, selectMode = false, selected = false, onToggleSelect, highlighted = false, onLocateMessage, onLongPress, showTime = true, mentionMe = false, showReadReceipt = false }: MessageBubbleProps) {
   const longPressRef = useRef<number | null>(null);
   const longPressFiredRef = useRef(false);
   const clearLongPress = () => {
@@ -168,6 +170,17 @@ export function MessageBubble({ message, mine, onRetry, showAvatar = true, showN
         {showTime && isMedia && (
           <Typography variant="caption" sx={{ mt: 0.3, mx: 0.5, opacity: 0.65 }}>{formatTime(message.sendTime)}</Typography>
         )}
+        {mine && showReadReceipt && message.status === 'sent' && (
+          <Typography
+            data-testid="read-receipt"
+            data-read={message.isRead ? 'true' : 'false'}
+            variant="caption"
+            color={message.isRead ? 'primary' : 'text.disabled'}
+            sx={{ mt: 0.35, mx: 0.5, fontSize: 11, lineHeight: 1.2, fontWeight: message.isRead ? 600 : 400 }}
+          >
+            {message.isRead ? `已读${message.hasReadTime ? ` · ${formatTime(message.hasReadTime)}` : ''}` : '未读'}
+          </Typography>
+        )}
         {failed && (
           <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', mt: 0.4, maxWidth: 280 }}>
             <Typography variant="caption" color="error" sx={{ display: 'flex', alignItems: 'center', gap: 0.4, fontWeight: 600, textAlign: 'right' }}>
@@ -180,6 +193,50 @@ export function MessageBubble({ message, mine, onRetry, showAvatar = true, showN
         )}
       </Box>
     </Box>
+  );
+}
+
+function MergeBubble({ message }: { message: MessageData }) {
+  const merge = parseJsonObject(message.content);
+  const title = typeof merge?.title === 'string' && merge.title ? merge.title : '聊天记录';
+  const abstracts = Array.isArray(merge?.abstractList) ? merge.abstractList.map((v) => String(v)).filter(Boolean) : [];
+  const items = Array.isArray(merge?.multiMessage) ? (merge.multiMessage as Record<string, unknown>[]) : [];
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Box
+        component="button"
+        type="button"
+        data-testid="merge-message"
+        onClick={(e) => { e.stopPropagation(); setOpen(true); }}
+        sx={{ display: 'block', width: '100%', minWidth: 185, maxWidth: 260, p: 0, border: 0, bgcolor: 'transparent', color: 'inherit', textAlign: 'left', cursor: 'pointer', font: 'inherit' }}
+      >
+        <Typography variant="body2" sx={{ fontWeight: 650, mb: 0.5 }} noWrap>{title}</Typography>
+        {abstracts.slice(0, 3).map((line, i) => (
+          <Typography key={i} variant="caption" sx={{ display: 'block', opacity: 0.82, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</Typography>
+        ))}
+        {items.length > 3 && <Typography variant="caption" sx={{ display: 'block', opacity: 0.65 }}>还有 {items.length - 3} 条…</Typography>}
+        <Typography variant="caption" sx={{ display: 'block', mt: 0.5, opacity: 0.72 }}>聊天记录 · 共 {items.length || abstracts.length} 条 · 点击查看</Typography>
+      </Box>
+      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="xs" onClick={(e) => e.stopPropagation()}>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogContent dividers>
+          {items.length > 0 ? items.map((item, idx) => {
+            const content = typeof item.content === 'string' ? item.content : '';
+            const type = Number(item.contentType ?? 101);
+            const summary = type === 101 ? content : summarizeQuoted(item);
+            const sender = String(item.senderNickname || item.sendID || '成员');
+            return (
+              <Box key={idx} sx={{ py: 0.75, borderBottom: idx < items.length - 1 ? '1px solid' : 0, borderColor: 'divider' }}>
+                <Typography variant="caption" color="text.secondary">{sender}{item.sendTime ? ` · ${formatTime(Number(item.sendTime))}` : ''}</Typography>
+                <Typography variant="body2" sx={{ mt: 0.25, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{summary || '[消息]'}</Typography>
+              </Box>
+            );
+          }) : <Typography variant="body2" color="text.secondary">该聊天记录暂无明细</Typography>}
+        </DialogContent>
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', p: 1.5 }}><Button size="small" onClick={() => setOpen(false)}>关闭</Button></Box>
+      </Dialog>
+    </>
   );
 }
 
@@ -302,7 +359,7 @@ function renderContent(message: MessageData, mine: boolean, onLocateMessage?: (c
     }
 
     case ContentType.MERGER:
-      return <Typography variant="body2">[聊天记录]</Typography>;
+      return <MergeBubble message={message} />;
 
     case ContentType.REVOKE: {
       const text = decodeTextContent(message.content);
