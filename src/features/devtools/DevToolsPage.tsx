@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Divider, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableContainer, TableRow, TextField, Typography,
@@ -23,6 +23,14 @@ export function DevToolsPage() {
   const [error, setError] = useState('');
   const [health, setHealth] = useState('');
   const [media, setMedia] = useState('');
+  const [diag, setDiag] = useState(() => aimClient.getEventDiagnostics());
+
+  useEffect(() => {
+    const tick = () => setDiag(aimClient.getEventDiagnostics());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const addRecord = (r: RecordItem) => setRecords((prev) => [r, ...prev]);
   const testHealth = async () => {
@@ -110,6 +118,33 @@ export function DevToolsPage() {
           <Typography style={{ fontWeight: 650 }} sx={{ mb: 1.5 }}>多账号 / 离线测试</Typography>
           <Typography variant="body2" color="text.secondary">多账号与离线补拉由 Playwright 在独立浏览器上下文执行，不在同一页面切换账号伪造。运行：</Typography><Box component="pre" sx={{ bgcolor: 'action.hover', p: 1.5, borderRadius: 1, mt: 1, fontSize: 12, overflow: 'auto' }}>npx playwright test tests/e2e</Box>
         </Paper>
+        <Paper elevation={0} sx={{ p: 2.5, border: '1px solid', borderColor: 'divider', gridColumn: { lg: '1 / -1' } }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5, flexWrap: 'wrap', gap: 1 }}>
+            <Typography style={{ fontWeight: 650, flexGrow: 1 }}>事件总线 / 回调分发诊断</Typography>
+            <Chip size="small" label={`内核事件 ${diag.sdk.stats.emitted ?? 0}`} />
+            <Chip size="small" label={`已分发 ${diag.sdk.stats.delivered ?? 0}`} color="success" variant="outlined" />
+            <Chip size="small" label={`监听异常 ${(diag.sdk.stats.failed ?? 0) + diag.listenerErrors}`} color={((diag.sdk.stats.failed ?? 0) + diag.listenerErrors) > 0 ? 'error' : 'default'} variant="outlined" />
+            <Chip size="small" label={`精确监听 ${diag.sdk.stats.exactListeners ?? 0} / 通配 ${(diag.sdk.stats.anyListeners ?? 0) + diag.wildcardListeners}`} variant="outlined" />
+          </Stack>
+          <Stack direction="row" spacing={0.75} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 0.75 }}>
+            {Object.entries(diag.counts).length === 0 ? <Typography variant="caption" color="text.secondary">暂无业务事件</Typography>
+              : Object.entries(diag.counts).sort((a, b) => b[1] - a[1]).map(([name, count]) => <Chip key={name} size="small" label={`${name} × ${count}`} variant="outlined" />)}
+          </Stack>
+          <Divider sx={{ mb: 1 }} />
+          <Box sx={{ maxHeight: 260, overflow: 'auto' }}>
+            {diag.recent.length === 0 ? <Typography variant="body2" color="text.secondary">暂无内核事件；登录并触发收发消息/撤回/会话更新后可在此观察事件流。</Typography>
+              : diag.recent.slice(-30).reverse().map((item, index) => (
+                <Box key={`${item.at}-${index}`} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, py: 0.5, borderBottom: '1px dashed', borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ width: 76, flexShrink: 0 }}>{new Date(item.at).toLocaleTimeString()} </Typography>
+                  <Typography variant="caption" style={{ fontWeight: 600, width: 220, flexShrink: 0, wordBreak: 'break-all' }}>{item.event}</Typography>
+                  <Typography variant="caption" color={item.errCode ? 'error' : 'text.secondary'} sx={{ wordBreak: 'break-all' }}>
+                    {item.errCode ? `err ${item.errCode} · ${item.errMsg}` : summarizeEventData(item.data)}
+                  </Typography>
+                </Box>
+              ))}
+          </Box>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>事件由 SDK 统一分发器按「精确 → 前缀 → 通配」顺序投递；单个监听器异常不会阻断其它回调，计数每秒刷新。</Typography>
+        </Paper>
       </Box>
       <Paper elevation={0} sx={{ p: 2.5, mt: 2, border: '1px solid', borderColor: 'divider' }}>
         <Stack direction="row" spacing={1} sx={{ mb: 1.5 }}><Typography style={{ fontWeight: 650 }} sx={{ flexGrow: 1 }}>测试记录</Typography><Button size="small" startIcon={<Download />} onClick={exportJSON} disabled={!records.length}>导出 JSON</Button><Button size="small" startIcon={<Download />} onClick={exportMarkdown} disabled={!records.length}>导出 Markdown</Button></Stack>
@@ -120,4 +155,9 @@ export function DevToolsPage() {
   );
 }
 function Row({ k, v }: { k: string; v: string }) { return <TableRow><TableCell sx={{ color: 'text.secondary', width: 120 }}>{k}</TableCell><TableCell sx={{ wordBreak: 'break-all' }}>{v}</TableCell></TableRow>; }
+function summarizeEventData(data: unknown): string {
+  if (data === undefined || data === null || data === '') return '—';
+  const text = typeof data === 'string' ? data : (() => { try { return JSON.stringify(data); } catch { return String(data); } })();
+  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+}
 function download(name: string, content: string, type: string) { const blob = new Blob([content], { type }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }

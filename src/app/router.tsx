@@ -9,7 +9,6 @@ import { ENABLE_DEVTOOLS } from '../config';
 const AppShell = lazy(() => import('../components/layout/AppShell').then((m) => ({ default: m.AppShell })));
 const ConversationsPage = lazy(() => import('../features/conversations/ConversationsPage').then((m) => ({ default: m.ConversationsPage })));
 const ContactsPage = lazy(() => import('../features/contacts/ContactsPage').then((m) => ({ default: m.ContactsPage })));
-const GroupsPage = lazy(() => import('../features/groups/GroupsPage').then((m) => ({ default: m.GroupsPage })));
 const ProfilePage = lazy(() => import('../features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const SettingsPage = lazy(() => import('../features/profile/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const DevToolsPage = lazy(() => import('../features/devtools/DevToolsPage').then((m) => ({ default: m.DevToolsPage })));
@@ -32,11 +31,12 @@ export function AppRouter() {
           <Route index element={<Navigate to="/app/conversations" replace />} />
           <Route path="conversations" element={<ConversationsPage />} />
           <Route path="contacts" element={<ContactsPage />} />
-          <Route path="groups" element={<GroupsPage />} />
+          {/* 好友与群组已合并为通讯录，旧链接自动跳转 */}
+          <Route path="groups" element={<Navigate to="/app/contacts" replace />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
-        <Route path="/dev-tools" element={ENABLE_DEVTOOLS ? <DevToolsPage /> : <Navigate to="/login" replace />} />
+        <Route path="/dev-tools" element={ENABLE_DEVTOOLS ? <DevToolsPage /> : <Navigate to="/app/conversations" replace />} />
         <Route path="*" element={<Navigate to="/app/conversations" replace />} />
       </Routes>
     </Suspense>

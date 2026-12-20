@@ -13,9 +13,11 @@ import { aimClient } from '../../services/aim/client';
 import { decodeMessageText } from '../../services/aim-client/protocol';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
+import { IS_DEV_TEST_ENV } from '../../config';
 import { ChatPanel } from '../chat/ChatPanel';
 import { useCall } from '../calls/CallProvider';
 import { CallType } from '../../services/rtc/client';
+import { rtcEvents } from '../../services/rtc/events';
 import { directConversationID, groupConversationID, conversationPeer } from '../../utils/conversation';
 import { conversationPreview } from '../../utils/messagePreview';
 import { shortTime } from '../../utils/format';
@@ -47,7 +49,10 @@ export function ConversationsPage() {
   const longPressRef = useRef<number | null>(null);
   const longPressFiredRef = useRef<{ x: number; y: number } | null>(null);
   const unreadCaptureRef = useRef<{ id: string; count: number } | null>(null);
+  const activeIDRef = useRef(activeID);
+  activeIDRef.current = activeID;
   const convInvalidateRef = useRef<number | null>(null);
+  const strangerInvalidateRef = useRef<number | null>(null);
   const clearLongPress = () => {
     if (longPressRef.current !== null) {
       window.clearTimeout(longPressRef.current);
@@ -57,11 +62,12 @@ export function ConversationsPage() {
   };
   useEffect(() => clearLongPress, []);
   const qc = useQueryClient();
-  const conversations = useQuery({ queryKey: ['conversations'], queryFn: () => aimClient.getConversations(), refetchInterval: 30000 });
+  const conversations = useQuery({ queryKey: ['conversations'], queryFn: () => aimClient.getConversations(), staleTime: 5000 });
   const strangerRequests = useQuery({
     queryKey: ['stranger-requests'],
     queryFn: () => aimClient.getStrangerMsgRequests([1]),
-    refetchInterval: 30000,
+    // 没有独立的陌生人请求内核事件，保留 60s 兜底；新会话/新消息事件会立即触发刷新
+    refetchInterval: 60000,
     retry: false,
   });
   const pendingRequests = strangerRequests.data ?? [];
@@ -69,38 +75,69 @@ export function ConversationsPage() {
   useEffect(() => subscribeDrafts(() => setDraftTick((n) => n + 1)), []);
 
   useEffect(() => {
+    const scheduleConversations = (delay = 250) => {
+      if (convInvalidateRef.current) window.clearTimeout(convInvalidateRef.current);
+      convInvalidateRef.current = window.setTimeout(() => {
+        convInvalidateRef.current = null;
+        void qc.invalidateQueries({ queryKey: ['conversations'] });
+      }, delay);
+    };
+    const scheduleStrangerRequests = () => {
+      if (strangerInvalidateRef.current) window.clearTimeout(strangerInvalidateRef.current);
+      strangerInvalidateRef.current = window.setTimeout(() => {
+        strangerInvalidateRef.current = null;
+        void qc.invalidateQueries({ queryKey: ['stranger-requests'] });
+      }, 600);
+    };
     const offMessage = aimClient.subscribeEvents('message', (message) => {
       const conversationID = message.groupID
         ? groupConversationID(message.groupID)
         : directConversationID(message.sendID, message.recvID || me.userID);
+      let existing = false;
       qc.setQueryData<Conversation[]>(['conversations'], (prev) => {
         if (!prev) return prev;
         const idx = prev.findIndex((c) => c.conversationID === conversationID);
         if (idx < 0) return prev;
+        existing = true;
+        const incoming = message.sendID !== me.userID;
+        const activeNow = activeIDRef.current === conversationID;
         const updated: Conversation = {
           ...prev[idx],
           msgInfo: { ...(prev[idx].msgInfo ?? {}), ...pickMsgInfo(message) },
+          unreadCount: incoming && !activeNow ? (prev[idx].unreadCount || 0) + 1 : prev[idx].unreadCount,
         };
         const next = [...prev];
         next[idx] = updated;
         return sortConversations(next);
       });
-      qc.invalidateQueries({ queryKey: ['conversations'] });
+      // 陌生人的首条消息不会出现在现有会话中：当作陌生请求/新会话信号刷新；普通消息已本地乐观更新，等 conversation 事件校准
+      if (!existing) {
+        scheduleConversations(200);
+        scheduleStrangerRequests();
+      }
     });
     const offConversation = aimClient.subscribeEvents('conversation', () => {
       // SDK 一次同步/已读/草稿更新可能连续推送多个会话事件，合并成一次列表刷新，避免请求风暴拖慢切换
-      if (convInvalidateRef.current) window.clearTimeout(convInvalidateRef.current);
-      convInvalidateRef.current = window.setTimeout(() => {
-        convInvalidateRef.current = null;
-        qc.invalidateQueries({ queryKey: ['conversations'] });
-      }, 250);
+      scheduleConversations(250);
+    });
+    // 好友/群资料变化会影响会话名称与头像，通过事件回调刷新列表
+    const offFriend = aimClient.subscribeEvents('friend', (event) => {
+      if (event.type === 'friendInfoChanged' || event.type === 'friendDeleted' || event.type === 'friendAdded') scheduleConversations(250);
+    });
+    const offGroup = aimClient.subscribeEvents('group', () => scheduleConversations(250));
+    const offSync = aimClient.subscribeEvents('syncFinished', () => {
+      scheduleConversations(100);
+      scheduleStrangerRequests();
     });
     const offConnection = aimClient.subscribeEvents('connection', (state) => {
-      if (state === 'connected') qc.invalidateQueries({ queryKey: ['conversations'] });
+      if (state === 'connected') scheduleConversations(150);
     });
+    // 通话结束事件回调：刷新会话列表里的通话记录/最新消息预览
+    const offRtcCall = rtcEvents.on('callEnded', () => scheduleConversations(200));
     return () => {
-      offMessage(); offConversation(); offConnection();
+      offMessage(); offConversation(); offFriend(); offGroup(); offSync(); offConnection(); offRtcCall();
       if (convInvalidateRef.current) { window.clearTimeout(convInvalidateRef.current); convInvalidateRef.current = null; }
+      if (strangerInvalidateRef.current) { window.clearTimeout(strangerInvalidateRef.current); strangerInvalidateRef.current = null; }
     };
   }, [me.userID, qc]);
 
@@ -255,7 +292,7 @@ export function ConversationsPage() {
               const muted = c.recvMsgOpt === 2;
               const isActive = activeID === c.conversationID;
               return (
-                <ListItemButton key={c.conversationID} selected={isActive} onClick={() => open(c.conversationID)}
+                <ListItemButton key={c.conversationID} selected={isActive} data-conversation-id={c.conversationID} data-active={isActive ? 'true' : 'false'} onClick={() => open(c.conversationID)}
                   onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY, conversation: c }); }}
                   onTouchStart={(e) => {
                     if (e.touches.length !== 1) return;
@@ -278,26 +315,38 @@ export function ConversationsPage() {
                     clearLongPress();
                   }}
                   onTouchCancel={clearLongPress}
-                  sx={{ borderRadius: 2, mb: 0.5, py: 1, pr: 0.5, '&:hover .conv-more': { opacity: 1 } }}>
+                  sx={{
+                    borderRadius: 2, mb: 0.5, py: 1, pr: 0.5,
+                    ...(isActive ? {
+                      bgcolor: 'primary.main',
+                      color: 'primary.contrastText',
+                      '&:hover': { bgcolor: 'primary.main' },
+                      '&.Mui-selected': { bgcolor: 'primary.main', color: 'primary.contrastText' },
+                      '&.Mui-selected:hover': { bgcolor: 'primary.main', color: 'primary.contrastText' },
+                    } : {}),
+                    '&:hover .conv-more': { opacity: 1 },
+                  }}>
                   <ListItemAvatar>
-                    <Badge badgeContent={c.unreadCount || 0} color={muted ? 'default' : 'error'} max={99}><Avatar src={c.faceURL} sx={{ width: 42, height: 42 }}>{(c.displayName || '?').slice(0, 1)}</Avatar></Badge>
+                    <Badge badgeContent={c.unreadCount || 0} color={muted ? 'default' : 'error'} max={99}>
+                      <Avatar src={c.faceURL} sx={{ width: 42, height: 42, ...(isActive ? { bgcolor: 'primary.contrastText', color: 'primary.main' } : {}) }}>{(c.displayName || '?').slice(0, 1)}</Avatar>
+                    </Badge>
                   </ListItemAvatar>
                   <ListItemText
                     primary={
                       <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center' }}>
-                        {c.isPinned && <PushPinOutlined sx={{ fontSize: 14, color: 'text.disabled', transform: 'rotate(35deg)' }} />}
+                        {c.isPinned && <PushPinOutlined sx={{ fontSize: 14, color: isActive ? 'inherit' : 'text.disabled', opacity: isActive ? 0.85 : 1, transform: 'rotate(35deg)' }} />}
                         <Typography variant="body2" style={{ fontWeight: 650 }} noWrap sx={{ flexGrow: 1, minWidth: 0 }}>{c.displayName || c.conversationID}</Typography>
-                        <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{shortTime(c.msgInfo?.latestMsgRecvTime)}</Typography>
+                        <Typography variant="caption" color={isActive ? 'inherit' : 'text.secondary'} sx={{ flexShrink: 0, opacity: isActive ? 0.82 : 1 }}>{shortTime(c.msgInfo?.latestMsgRecvTime)}</Typography>
                       </Box>
                     }
                     slotProps={{ secondary: { component: 'div' } }}
                     secondary={
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.25 }}>
-                        {muted && <NotificationsOffOutlined sx={{ fontSize: 14, color: 'text.disabled', flexShrink: 0 }} />}
-                        <Typography variant="caption" color={c.msgInfo?.failed ? 'error' : draft ? 'primary' : 'text.secondary'} noWrap sx={{ flexGrow: 1, minWidth: 0 }}>
+                        {muted && <NotificationsOffOutlined sx={{ fontSize: 14, color: isActive ? 'inherit' : 'text.disabled', opacity: isActive ? 0.82 : 1, flexShrink: 0 }} />}
+                        <Typography variant="caption" color={isActive ? 'inherit' : c.msgInfo?.failed ? 'error' : draft ? 'primary' : 'text.secondary'} noWrap sx={{ flexGrow: 1, minWidth: 0, opacity: isActive ? 0.86 : 1 }}>
                           {draft ? `[草稿] ${draft}` : preview}
                         </Typography>
-                        <IconButton className="conv-more" size="small" sx={{ p: 0.25, opacity: { xs: 1, md: 0 }, transition: 'opacity .15s' }}
+                        <IconButton className="conv-more" size="small" sx={{ p: 0.25, color: isActive ? 'inherit' : undefined, opacity: { xs: 1, md: 0 }, transition: 'opacity .15s' }}
                           onClick={(e) => { e.stopPropagation(); openCtx(e.currentTarget, c); }}><MoreVertOutlined fontSize="small" /></IconButton>
                       </Box>
                     }
@@ -333,8 +382,12 @@ export function ConversationsPage() {
             )}
           </List>
         )}
-        <Divider />
-        <Typography variant="caption" color="text.secondary" sx={{ p: 1.5 }}>Gateway {aimClient.getConnectionState() === 'connected' ? '已连接' : '未连接'} · 会话每 30 秒自动刷新</Typography>
+        {IS_DEV_TEST_ENV && (
+          <>
+            <Divider />
+            <Typography variant="caption" color="text.secondary" sx={{ p: 1.5 }}>Gateway {aimClient.getConnectionState() === 'connected' ? '已连接' : '未连接'} · 会话事件实时同步（断线重连后自动校准）</Typography>
+          </>
+        )}
       </Box>
       {showChat ? (
         <Box sx={{ flex: '1 1 auto', minWidth: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
@@ -397,12 +450,25 @@ function ConversationDetail({ conversation, onPatch, onMarkRead, onClear, onDele
 }) {
   const isGroup = conversation.conversationID.startsWith('sg_');
   const groupID = isGroup ? conversation.conversationID.slice(3) : '';
+  const qc = useQueryClient();
   const me = useAuthStore((s) => s.user)!;
   const callApi = useCall();
   const otherID = isGroup ? '' : conversationPeer(conversation.conversationID, me.userID);
   const userQuery = useQuery({ queryKey: ['user-detail', otherID], queryFn: () => aimClient.getUsersInfo([otherID]), enabled: !isGroup && Boolean(otherID) });
   const groupQuery = useQuery({ queryKey: ['group-detail', groupID], queryFn: () => aimClient.getGroupsInfo([groupID]), enabled: isGroup });
   const membersQuery = useQuery({ queryKey: ['group-members', groupID], queryFn: () => aimClient.getGroupMembers(groupID), enabled: isGroup });
+  useEffect(() => {
+    const offFriend = aimClient.subscribeEvents('friend', (event) => {
+      if (!isGroup && event.type === 'friendInfoChanged' && otherID) void qc.invalidateQueries({ queryKey: ['user-detail', otherID] });
+    });
+    const offGroup = aimClient.subscribeEvents('group', (event) => {
+      if (!isGroup || !groupID) return;
+      if (event.groupID && event.groupID !== groupID) return;
+      void qc.invalidateQueries({ queryKey: ['group-detail', groupID] });
+      void qc.invalidateQueries({ queryKey: ['group-members', groupID] });
+    });
+    return () => { offFriend(); offGroup(); };
+  }, [groupID, isGroup, otherID, qc]);
   const user: AIMUser | undefined = userQuery.data?.[0];
   const group: GroupInfo | undefined = groupQuery.data?.[0];
   const members = membersQuery.data ?? [];

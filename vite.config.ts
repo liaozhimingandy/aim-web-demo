@@ -1,10 +1,23 @@
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type ProxyOptions } from 'vite';
 
 const base = process.env.VITE_BASE_PATH || '/';
 
-const proxy = {
-  '/api': { target: 'http://127.0.0.1:10002', changeOrigin: true, rewrite: (path: string) => path.replace(/^\/api/, '') },
+// 对象下载 302 会跳转到对象存储直链；开发/预览代理把它改写成同源 /rustfs，避免前端 fetch 跟随重定向时被 CORS 拦截。
+const proxy: Record<string, ProxyOptions> = {
+  '/api': {
+    target: 'http://127.0.0.1:10002',
+    changeOrigin: true,
+    rewrite: (path: string) => path.replace(/^\/api/, ''),
+    configure: (proxyServer) => {
+      proxyServer.on('proxyRes', (proxyRes) => {
+        const location = proxyRes.headers.location;
+        if (typeof location === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):10005\//.test(location)) {
+          proxyRes.headers.location = location.replace(/^http:\/\/(127\.0\.0\.1|localhost):10005/, '/rustfs');
+        }
+      });
+    },
+  },
   '/broker': { target: 'http://127.0.0.1:3001', changeOrigin: true, rewrite: (path: string) => path.replace(/^\/broker/, '') },
   '/gateway': { target: 'ws://127.0.0.1:10001', ws: true, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/gateway/, '') },
   // 对象存储（RustFS S3 端口 10005）：浏览器直传跨源会被 CORS 拦截，统一走同源代理

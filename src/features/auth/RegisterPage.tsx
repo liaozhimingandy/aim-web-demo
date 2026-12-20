@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { ConnectionSettings } from './ConnectionSettings';
+import { IS_DEV_TEST_ENV } from '../../config';
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -22,7 +23,7 @@ export function RegisterPage() {
       <Stack spacing={1.5} sx={{ width: 440, maxWidth: '100%' }}>
         <Paper elevation={0} sx={{ width: '100%', p: 4, border: '1px solid', borderColor: 'divider' }}>
           <Typography variant="h5" style={{ fontWeight: 700 }}>创建 AIM 账号</Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.5, mb: 3 }}>注册后自动登录并建立 Gateway 连接</Typography>
+          <Typography color="text.secondary" sx={{ mt: 0.5, mb: 3 }}>注册后自动登录并同步消息</Typography>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           <Box component="form" onSubmit={submit}>
             <Stack spacing={2}>
@@ -34,7 +35,7 @@ export function RegisterPage() {
           </Box>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>已有账号？<Link to="/login">返回登录</Link></Typography>
         </Paper>
-        <ConnectionSettings />
+        {IS_DEV_TEST_ENV && <ConnectionSettings />}
       </Stack>
     </Box>
   );

@@ -462,7 +462,8 @@ function ImageBubble({ src, alt, width, height }: { src?: string; alt: string; w
   const [open, setOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [rotate, setRotate] = useState(0);
-  useEffect(() => { setState(src ? 'loading' : 'err'); setZoom(1); setRotate(0); }, [src]);
+  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => { setState(src ? 'loading' : 'err'); setZoom(1); setRotate(0); setNatural(null); }, [src]);
   const reset = () => { setZoom(1); setRotate(0); };
   useEffect(() => {
     if (!open) return undefined;
@@ -485,14 +486,35 @@ function ImageBubble({ src, alt, width, height }: { src?: string; alt: string; w
       </Box>
     );
   }
+  const IMAGE_MAX_W = 260;
+  const IMAGE_MAX_H = 280;
+  const sourceDims = natural ?? (width && height && width > 0 && height > 0 ? { width, height } : null);
+  const scale = sourceDims ? Math.min(1, IMAGE_MAX_W / sourceDims.width, IMAGE_MAX_H / sourceDims.height) : null;
+  // 按图片真实比例收缩到最大 260x280，不再用小图/横图固定 minWidth/minHeight 撑出空白区域
+  const boxWidth = sourceDims && scale ? Math.max(1, Math.round(sourceDims.width * scale)) : 220;
+  const boxHeight = sourceDims && scale ? Math.max(1, Math.round(sourceDims.height * scale)) : 140;
   return (
     <>
-      <Box sx={{ position: 'relative', borderRadius: 2.5, overflow: 'hidden', bgcolor: 'action.hover', minWidth: 120, minHeight: 80, maxWidth: 260, boxShadow: '0 1px 2px rgba(0,0,0,.12)' }}>
+      <Box
+        data-testid="image-bubble"
+        sx={{
+          position: 'relative', borderRadius: 2.5, overflow: 'hidden',
+          bgcolor: state === 'ok' ? 'transparent' : 'action.hover',
+          width: boxWidth, maxWidth: '100%', aspectRatio: `${boxWidth} / ${boxHeight}`, height: 'auto', lineHeight: 0,
+          boxShadow: '0 1px 2px rgba(0,0,0,.12)', flexShrink: 0,
+        }}
+      >
         {state === 'loading' && (
-          <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', bgcolor: 'action.hover' }}><CircularProgress size={22} /></Box>
+          <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}><CircularProgress size={22} /></Box>
         )}
-        <Box component="img" src={src} alt={alt} loading="lazy" onLoad={() => setState('ok')} onError={() => setState('err')} onClick={() => setOpen(true)}
-          sx={{ display: 'block', maxWidth: 260, maxHeight: 280, width: '100%', objectFit: 'cover', cursor: 'zoom-in' }} />
+        <Box component="img" src={src} alt={alt} loading="lazy"
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) setNatural({ width: img.naturalWidth, height: img.naturalHeight });
+            setState('ok');
+          }}
+          onError={() => setState('err')} onClick={() => setOpen(true)}
+          sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', cursor: 'zoom-in', opacity: state === 'loading' ? 0 : 1 }} />
       </Box>
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="lg" slotProps={{ paper: { sx: { bgcolor: '#0b0b0b', backgroundImage: 'none', maxWidth: '94vw' } } }}>
         <Box sx={{ bgcolor: '#0b0b0b', display: 'grid', placeItems: 'center', overflow: 'auto', minHeight: 220, maxHeight: '78vh', p: 1 }}>

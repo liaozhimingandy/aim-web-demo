@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Alert, Avatar, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, LinearProgress,
   ListItemIcon, ListItemText, Menu, MenuItem, Paper, Snackbar, TextField, Tooltip, Typography, Select, MenuItem as SelectItem, InputLabel, FormControl,
@@ -7,7 +7,7 @@ import {
   AttachFile, ImageOutlined, Send, ArrowBack, PhoneOutlined, VideocamOutlined, KeyboardArrowDown, EmojiEmotionsOutlined,
   SearchOutlined, InfoOutlined, Close, Mic, ReplyOutlined, ContentCopyOutlined, DeleteOutlined, UndoOutlined,
   CheckBoxOutlined, InfoOutlined as DetailOutlined, StopCircleOutlined, VideoLibraryOutlined, AlternateEmail,
-  ForwardToInboxOutlined,
+  ForwardToInboxOutlined, ContentCut,
 } from '@mui/icons-material';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Conversation, MessageData, SearchMessageHit, UploadResult } from '../../types/aim';
@@ -20,6 +20,7 @@ import { useUiStore } from '../../stores/ui';
 import { MessageBubble } from '../../components/message/MessageBubble';
 import { EmojiPicker } from './EmojiPicker';
 import { ForwardDialog } from './ForwardDialog';
+import { ScreenshotDialog } from './ScreenshotDialog';
 import { conversationPeer, directConversationID, groupConversationID } from '../../utils/conversation';
 import {
   ContentType, NOTICE_LABELS, buildAtTextContent, buildPictureContent, buildFileContent, buildVideoContent, buildVoiceContentWithDuration,
@@ -27,6 +28,7 @@ import {
 } from '../../utils/messageContent';
 import { formatChatTimestamp } from '../../utils/format';
 import { describeSendFailure } from '../../utils/sendFailure';
+import { canRecallMessage, formatRecallRemaining, recallRemainingMs } from '../../utils/messageRecall';
 import { getDraft, setDraft } from '../../utils/drafts';
 import { copyText } from '../../utils/clipboard';
 import { conversationPreview } from '../../utils/messagePreview';
@@ -71,6 +73,13 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [replyTarget, setReplyTarget] = useState<MessageData | null>(null);
   const [menu, setMenu] = useState<{ anchor: HTMLElement; message: MessageData } | null>(null);
+  const [recallTick, setRecallTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!menu) return undefined;
+    setRecallTick(Date.now());
+    const timer = window.setInterval(() => setRecallTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [menu]);
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<MessageData | null>(null);
@@ -92,6 +101,8 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [searchPerformed, setSearchPerformed] = useState(false);
+  const [screenshotCanvas, setScreenshotCanvas] = useState<HTMLCanvasElement | null>(null);
+  const screenshotBusyRef = useRef(false);
   const [forwardPlan, setForwardPlan] = useState<{ messages: MessageData[] } | null>(null);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const enterToSend = useUiStore((s) => s.enterToSend);
@@ -194,7 +205,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
       )));
     });
     const offReceipt = aimClient.subscribeEvents('readReceipt', (info) => {
-      if (info.sessionType && info.sessionType !== 1) return;
+      if (info.sessionType && info.sessionType !== (isGroup ? 2 : 1)) return;
       const readIDs = new Set(info.msgIDList || []);
       if (readIDs.size === 0) return;
       setMessages((prev) => prev.map((m) => (
@@ -202,6 +213,22 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
           ? { ...m, isRead: true, hasReadTime: info.readTime || Date.now() }
           : m
       )));
+    });
+    const offModified = aimClient.subscribeEvents('messageModified', (message) => {
+      const target = message.groupID ? groupConversationID(message.groupID) : directConversationID(message.sendID, message.recvID || me.userID);
+      if (target !== conversationID) return;
+      setMessages((prev) => prev.map((m) => m.clientMsgID === message.clientMsgID ? { ...m, ...message, status: m.status, isRead: m.isRead || message.isRead } : m));
+    });
+    const offDeleted = aimClient.subscribeEvents('messageDeleted', (clientMsgID) => {
+      setMessages((prev) => prev.filter((m) => m.clientMsgID !== clientMsgID));
+    });
+    const offGroup = aimClient.subscribeEvents('group', (event) => {
+      if (!isGroup) return;
+      const gid = conversationID.slice(3);
+      if (event.groupID && event.groupID !== gid) return;
+      void queryClient.invalidateQueries({ queryKey: ['group-detail', gid] });
+      void queryClient.invalidateQueries({ queryKey: ['group-members', gid] });
+      if (event.type === 'dismissed' || event.type === 'left') setError('群聊已解散或你已退出群聊');
     });
     const offTyping = aimClient.subscribeEvents('typing', (evt) => {
       if (evt.conversationID !== conversationID || evt.userID === me.userID) return;
@@ -241,10 +268,8 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
       autoScrollRef.current = fromMe || nearBottom;
       if (!fromMe && !nearBottom) setNewBelow((n) => n + 1);
       setMessages((prev) => mergeMessage(prev, incoming));
-      queryClient.invalidateQueries({ queryKey: ['conversations'] });
       if (document.hasFocus() && !document.hidden) {
-        if (isGroup) aimClient.markConversationRead(conversationID).catch(() => undefined);
-        else aimClient.markConversationRead(conversationID).catch(() => undefined);
+        aimClient.markConversationRead(conversationID).catch(() => undefined);
       }
     });
     // 登录后或断网重连后 SDK 才完成服务端同步；重新合并最新一页，避免页面停在“还没有消息”
@@ -268,6 +293,9 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
       off();
       offRevoked();
       offReceipt();
+      offModified();
+      offDeleted();
+      offGroup();
       offTyping();
       offSync();
       offConnection();
@@ -287,6 +315,14 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   useEffect(() => {
     if (openSearchOnMount) setSearchOpen(true);
   }, [openSearchOnMount, conversationID]);
+
+  // 右键菜单打开期间每秒刷新撤回倒计时，到点后自动禁用撤回入口。
+  useEffect(() => {
+    if (!menu) return undefined;
+    setRecallTick(Date.now());
+    const timer = window.setInterval(() => setRecallTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [menu]);
 
   // 打开会话后根据进入前捕获的真实未读数定位第一条未读消息（仅计算一次）
   useEffect(() => {
@@ -631,6 +667,75 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     }
   };
 
+  const startScreenshot = async () => {
+    if (screenshotBusyRef.current) return;
+    screenshotBusyRef.current = true;
+    try {
+      // 直接对当前页面做 DOM 截图，不再弹出浏览器“选择要共享的内容”提示
+      const { domToCanvas } = await import('modern-screenshot');
+      const scale = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+      // 仅截取应用根节点，排除挂在 body 上的 Tooltip/Snackbar 等浮层
+      const target = document.getElementById('root') ?? document.body;
+      const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      const canvas = await domToCanvas(target, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+        scale,
+        backgroundColor: '#f5f6f8',
+        timeout: 8000,
+        // 对象存储直链跨源无 CORS 时改为同源代理抓取，保证聊天图片/头像能进入截图且控制台无报错
+        fetchFn: async (url) => {
+          try {
+            const parsed = new URL(url, window.location.href);
+            const localHost = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+            const localObjectStorage = localHost && parsed.port === '10005';
+            const localApi = localHost && parsed.port === '10002';
+            if (!localObjectStorage && !localApi && parsed.origin !== window.location.origin) return false;
+            const requestUrl = localObjectStorage
+              ? `/rustfs${parsed.pathname}${parsed.search}`
+              : localApi
+                ? `/api${parsed.pathname}${parsed.search}`
+                : parsed.href;
+            const res = await fetch(requestUrl);
+            if (!res.ok) return false;
+            return await blobToDataUrl(await res.blob());
+          } catch {
+            return false;
+          }
+        },
+        filter: (node) => {
+          if (node.nodeType === 1) {
+            const el = node as Element;
+            if (el.matches('[data-screenshot-ignore], [role="tooltip"], .MuiTooltip-popper, .MuiPopper-root, .MuiTouchRipple-root')) return false;
+          }
+          return true;
+        },
+      });
+      setScreenshotCanvas(canvas);
+    } catch (error) {
+      setNotice(`截图生成失败：${error instanceof Error ? error.message : '未知错误'}`);
+    } finally {
+      screenshotBusyRef.current = false;
+    }
+  };
+
+  const closeScreenshot = useCallback(() => setScreenshotCanvas(null), []);
+
+  const finishScreenshot = useCallback((message: string) => {
+    setScreenshotCanvas(null);
+    setNotice(message);
+  }, []);
+
+  const sendScreenshot = (file: File) => {
+    setScreenshotCanvas(null);
+    void upload(file, 'image');
+  };
+
   const sendSticker = async (url: string, stickerID: string) => {
     setEmojiOpen(false);
     const payload = JSON.stringify({ customType: 'sticker', url, width: 120, height: 120, stickerID });
@@ -721,6 +826,10 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
 
   const revoke = async (message: MessageData) => {
     setMenu(null);
+    if (!canRecallMessage(message, me.userID)) {
+      setNotice('消息已超过 2 分钟撤回时限，无法撤回');
+      return;
+    }
     try {
       await aimClient.revokeMessage(conversationID, message.clientMsgID);
       setMessages((prev) => prev.map((m) => m.clientMsgID === message.clientMsgID
@@ -918,6 +1027,16 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
 
   const callBusy = Boolean(callApi.call);
   const replyPreview = replyTarget ? summarizeForReply(replyTarget) : '';
+  const menuRecallRemaining = menu ? recallRemainingMs(menu.message, recallTick) : 0;
+  const canRecallMenuMessage = Boolean(menu && canRecallMessage(menu.message, me.userID, recallTick));
+  const recallExpired = Boolean(
+    menu
+    && menu.message.sendID === me.userID
+    && menu.message.contentType !== ContentType.REVOKE
+    && menu.message.status !== 'sending'
+    && menu.message.status !== 'failed'
+    && menuRecallRemaining <= 0,
+  );
 
   return (
     <Box sx={{ flex: 1, width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative' }}
@@ -1002,8 +1121,8 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
                   groupedWithPrev={grouped}
                   showTime={showMessageTime}
                   mentionMe={mentionMe}
-                  onRequestMenu={(anchor, message) => setMenu({ anchor, message })}
-                  onLongPress={(anchor, message) => setMenu({ anchor, message })}
+                  onRequestMenu={(anchor, message) => { setRecallTick(Date.now()); setMenu({ anchor, message }); }}
+                  onLongPress={(anchor, message) => { setRecallTick(Date.now()); setMenu({ anchor, message }); }}
                   onLocateMessage={(id) => void locateMessageByID(id)}
                   selectMode={selectMode}
                   selected={selected.has(m.clientMsgID)}
@@ -1120,6 +1239,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
               }}><AlternateEmail fontSize="small" /></IconButton></Tooltip>
             )}
             <Tooltip title="发送图片"><IconButton aria-label="发送图片" size="small" onClick={() => imageRef.current?.click()} disabled={uploading > 0}><ImageOutlined /></IconButton></Tooltip>
+            <Tooltip title="截图发送（直接截取当前页面，框选后可标注并发送）"><span><IconButton aria-label="截图发送" size="small" onClick={() => void startScreenshot()} disabled={uploading > 0}><ContentCut fontSize="small" /></IconButton></span></Tooltip>
             <Tooltip title="发送视频"><IconButton aria-label="发送视频" size="small" onClick={() => videoRef.current?.click()} disabled={uploading > 0}><VideoLibraryOutlined fontSize="small" /></IconButton></Tooltip>
             <Tooltip title="发送文件"><IconButton aria-label="发送文件" size="small" onClick={() => fileRef.current?.click()} disabled={uploading > 0}><AttachFile /></IconButton></Tooltip>
             {recording ? (
@@ -1147,8 +1267,17 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
         {menu && (
           <MenuItem onClick={() => { setSelectMode(true); setSelected(new Set([menu.message.clientMsgID])); setMenu(null); }}><ListItemIcon><CheckBoxOutlined fontSize="small" /></ListItemIcon><ListItemText>多选</ListItemText></MenuItem>
         )}
-        {menu && menu.message.sendID === me.userID && ![ContentType.REVOKE, ContentType.QUOTE].includes(menu.message.contentType as never) && (
-          <MenuItem onClick={() => askConfirm('revoke', [menu.message])}><ListItemIcon><UndoOutlined fontSize="small" /></ListItemIcon><ListItemText>撤回消息</ListItemText></MenuItem>
+        {menu && menu.message.sendID === me.userID && menu.message.contentType !== ContentType.REVOKE
+          && menu.message.status !== 'sending' && menu.message.status !== 'failed' && (
+          <MenuItem disabled={!canRecallMenuMessage} onClick={() => { if (canRecallMenuMessage) askConfirm('revoke', [menu.message]); }}>
+            <ListItemIcon><UndoOutlined fontSize="small" /></ListItemIcon>
+            <ListItemText
+              primary="撤回消息"
+              secondary={canRecallMenuMessage
+                ? `剩余 ${formatRecallRemaining(menuRecallRemaining)}`
+                : recallExpired ? '已超过 2 分钟时限' : '当前消息暂不可撤回'}
+            />
+          </MenuItem>
         )}
         {menu && (
           <MenuItem onClick={() => { setDetail(menu.message); setMenu(null); }}><ListItemIcon><DetailOutlined fontSize="small" /></ListItemIcon><ListItemText>消息详情</ListItemText></MenuItem>
@@ -1240,7 +1369,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
         <DialogContent dividers>
           <Typography variant="body2">
             {confirmAction?.type === 'revoke'
-              ? '撤回后，双方聊天中都会显示“消息已撤回”，此操作不可撤销。'
+              ? '撤回后，双方聊天中都会显示“消息已撤回”，此操作不可撤销。仅支持撤回 2 分钟内发送的消息（引用消息也可撤回）。'
               : `将从当前设备删除 ${confirmAction?.targets.length ?? 0} 条消息，不会影响对方和其他设备上的记录。`}
           </Typography>
         </DialogContent>
@@ -1251,6 +1380,13 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ScreenshotDialog
+        sourceCanvas={screenshotCanvas}
+        onClose={closeScreenshot}
+        onCapture={sendScreenshot}
+        onDone={finishScreenshot}
+      />
     </Box>
   );
 }

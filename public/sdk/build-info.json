@@ -1,11 +1,12 @@
 {
   "project": "aim-core-sdk",
   "version": "main",
-  "git_commit": "9cd0eca7ac0b659bc9b19003b21420f583d591bb",
+  "git_commit": "2de83a5ce5843a31baef1214e6b8246ccbfe27e5",
   "branch": "main",
-  "go_version": "go1.27.4",
-  "build_time": "2026-12-16T15:35:03Z",
+  "go_version": "go1.27.5",
+  "build_time": "2026-12-18T04:50:05Z",
   "platform": "js",
   "architecture": "wasm",
-  "workflow_run_id": "49833766960"
+  "git_dirty": true,
+  "note": "local rebuild with pending revoke-window and unified event dispatcher changes"
 }

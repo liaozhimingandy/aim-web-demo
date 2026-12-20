@@ -45,6 +45,17 @@ describe('MessageBubble 组件', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it('宽图图片消息按原图比例收缩气泡，不再被固定最小高度撑出留白', () => {
+    const content = b64(JSON.stringify({ url: 'https://example.com/wide.png', width: 800, height: 100 }));
+    render(<MessageBubble mine message={{ ...base, contentType: ContentType.PICTURE, content } as MessageData} />);
+    const box = screen.getByTestId('image-bubble');
+    const style = getComputedStyle(box);
+    expect(style.width).toBe('260px');
+    expect(style.aspectRatio.replace(/\s/g, '')).toBe('260/33');
+    expect(style.minHeight).not.toBe('80px');
+    expect(style.minWidth).not.toBe('120px');
+  });
+
   it('收到命中自己的 @ 消息时突出显示，关闭时间开关后不显示气泡时间', () => {
     const { rerender } = render(
       <MessageBubble mine={false} mentionMe showTime={false} message={{ ...base, contentType: ContentType.TEXT, content: '你好', sendTime: Date.now() } as MessageData} />,

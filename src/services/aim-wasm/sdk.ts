@@ -26,7 +26,15 @@ interface AIMWasmFacade {
   unwrap<T>(value: unknown): T;
   bindHandler(): void;
   getRuntimeFailure(): string;
+  on(typeOrListener: string | ((payload: GoSdkEvent) => void), listener?: (payload: GoSdkEvent) => void): () => void;
   onEvent(listener: (payload: GoSdkEvent) => void): () => void;
+  once(type: string, listener: (payload: GoSdkEvent) => void): () => void;
+  onPrefix(prefix: string, listener: (payload: GoSdkEvent) => void): () => void;
+  onAny(listener: (payload: GoSdkEvent) => void): () => void;
+  off(type?: string, listener?: (payload: GoSdkEvent) => void): void;
+  waitFor(type: string, options?: { timeoutMs?: number; predicate?: (payload: GoSdkEvent) => boolean; signal?: AbortSignal }): Promise<GoSdkEvent>;
+  getEventStats(): Record<string, number>;
+  getRecentEvents(limit?: number): GoSdkEvent[];
   isReady(): boolean;
 }
 
@@ -122,12 +130,29 @@ export function loadWasmSdk(): Promise<void> {
   return loadPromise;
 }
 
-export function bindEventCallback(handler: (payloadJson: string) => void): void {
-  const register = (globalThis as Record<string, unknown>).commonEventFunc as
-    | ((callback: (json: string) => void) => boolean)
-    | undefined;
-  if (typeof register !== 'function') throw new Error('wasm SDK 尚未注册 commonEventFunc');
-  register(handler);
+export function bindEventCallback(handler: (payloadJson: string) => void): () => void {
+  const sdk = facade();
+  if (!sdk) throw new Error('aim-sdk.js 尚未加载');
+  // bindHandler 只向 Go 注册一次全局回调；之后所有订阅都走 SDK 的统一事件分发器，
+  // 支持精确事件、前缀事件、通配订阅、once/waitFor 与监听器异常隔离。
+  sdk.bindHandler();
+  return sdk.onAny((payload) => {
+    try {
+      handler(JSON.stringify(payload));
+    } catch {
+      // 宿主事件处理异常不能中断 SDK 继续分发其它事件。
+    }
+  });
+}
+
+export function getWasmEventDiagnostics(): { stats: Record<string, number>; recent: GoSdkEvent[] } {
+  const sdk = facade();
+  if (!sdk) return { stats: {}, recent: [] };
+  try {
+    return { stats: sdk.getEventStats(), recent: sdk.getRecentEvents(80) };
+  } catch {
+    return { stats: {}, recent: [] };
+  }
 }
 
 /** Go 侧把返回值包成数组（如 [true]），统一交给门面拆包 */

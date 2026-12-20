@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Avatar, Box, Button, CircularProgress, Paper, Stack, TextField, Typography } from '@mui/material';
 import { PhotoCameraOutlined } from '@mui/icons-material';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
+import { IS_DEV_TEST_ENV } from '../../config';
 
 export function ProfilePage() {
   const user = useAuthStore((s) => s.user)!;
@@ -13,6 +14,16 @@ export function ProfilePage() {
   const [msg, setMsg] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // 其他端更新本人资料时，SDK 事件回调同步当前页面与全局登录用户
+  useEffect(() => {
+    const off = aimClient.subscribeEvents('selfInfo', (next) => {
+      if (!next) return;
+      setUser(next);
+      setForm({ nickname: next.nickname || '', faceURL: next.faceURL || '' });
+    });
+    return off;
+  }, [setUser]);
 
   const save = async () => {
     setBusy(true); setMsg(''); setError('');
@@ -67,8 +78,12 @@ export function ProfilePage() {
           <Row k="界面语言" v={navigator.language} />
           <Row k="屏幕" v={`${window.screen.width} × ${window.screen.height}`} />
           <Row k="登录方式" v="Token（Web 平台 platformID=5）" />
-          <Row k="Gateway" v={aimClient.gatewayURL} />
-          <Row k="API" v={aimClient.apiURL || '同源代理'} />
+          {IS_DEV_TEST_ENV && (
+            <>
+              <Row k="Gateway" v={aimClient.gatewayURL} />
+              <Row k="API" v={aimClient.apiURL || '同源代理'} />
+            </>
+          )}
         </Stack>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>身份认证与账户安全由 AIM / Logto 账户中心负责，Web 客户端不保存密码或实现独立认证体系。</Typography>
       </Paper>

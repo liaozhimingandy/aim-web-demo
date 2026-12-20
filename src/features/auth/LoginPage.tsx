@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { ConnectionSettings } from './ConnectionSettings';
+import { IS_DEV_TEST_ENV } from '../../config';
 
 type LoginMode = 'broker' | 'token';
 
@@ -59,7 +60,7 @@ export function LoginPage() {
                 size="small"
                 onChange={(_event, value: LoginMode | null) => { if (value) { setMode(value); setError(''); } }}
               >
-                <ToggleButton value="broker">Token Broker</ToggleButton>
+                <ToggleButton value="broker">{IS_DEV_TEST_ENV ? 'Token Broker' : '账号登录'}</ToggleButton>
                 <ToggleButton value="token">直接填 Token</ToggleButton>
               </ToggleButtonGroup>
 
@@ -82,7 +83,7 @@ export function LoginPage() {
                     autoFocus
                     multiline
                     minRows={3}
-                    placeholder="粘贴 /auth/get_user_token 返回的 token"
+                    placeholder={IS_DEV_TEST_ENV ? '粘贴 /auth/get_user_token 返回的 token' : '粘贴用户 Token'}
                     helperText="支持带 Bearer 前缀；Token 只保存在当前浏览器"
                   />
                   <TextField
@@ -92,10 +93,14 @@ export function LoginPage() {
                     helperText="留空时从 JWT 的 UserID 自动解析"
                   />
                   <Alert severity="info" sx={{ alignItems: 'flex-start' }}>
-                    <Typography variant="body2">
-                      先用管理员凭据调用 /auth/get_admin_token，再带管理员 token 调用 /auth/get_user_token
-                      （userID + platformID=5）拿到用户 token。此模式不经过 Broker，Broker 不可用时也能进入。
-                    </Typography>
+                    {IS_DEV_TEST_ENV ? (
+                      <Typography variant="body2">
+                        先用管理员凭据调用 /auth/get_admin_token，再带管理员 token 调用 /auth/get_user_token
+                        （userID + platformID=5）拿到用户 token。此模式不经过 Broker，Broker 不可用时也能进入。
+                      </Typography>
+                    ) : (
+                      <Typography variant="body2">使用已有用户 Token 直接登录，Token 只保存在当前浏览器。</Typography>
+                    )}
                   </Alert>
                 </>
               )}
@@ -116,10 +121,12 @@ export function LoginPage() {
             还没有账号？<Link to="/register">注册 AIM 账号</Link>
           </Typography>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
-            Broker 模式由服务端 admin 凭据签发真实 AIM 用户 token，浏览器不会接触 admin secret。
+            {IS_DEV_TEST_ENV
+              ? 'Broker 模式由服务端 admin 凭据签发真实 AIM 用户 token，浏览器不会接触 admin secret。'
+              : '登录后将自动同步消息与会话，Token 只保存在当前浏览器。'}
           </Typography>
         </Paper>
-        <ConnectionSettings />
+        {IS_DEV_TEST_ENV && <ConnectionSettings />}
       </Stack>
     </Box>
   );

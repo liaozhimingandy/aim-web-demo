@@ -4,7 +4,7 @@ import {
   Menu, MenuItem, Snackbar, Toolbar, Tooltip, Typography, useMediaQuery, useTheme, Alert, Button,
 } from '@mui/material';
 import {
-  ChatBubbleOutlined, GroupOutlined, PeopleOutlined, PersonOutlined, SettingsOutlined, DarkModeOutlined, LightModeOutlined,
+  ChatBubbleOutlined, ContactsOutlined, PersonOutlined, SettingsOutlined, DarkModeOutlined, LightModeOutlined,
   BrightnessAutoOutlined, Menu as MenuIcon, Logout, BugReport, Wifi, WifiOff, SearchOutlined,
 } from '@mui/icons-material';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -12,18 +12,21 @@ import { aimClient, AIM_TRANSPORT_LABEL } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
 import { useUiStore } from '../../stores/ui';
-import { ENABLE_DEVTOOLS } from '../../config';
+import { ENABLE_DEVTOOLS, IS_DEV_TEST_ENV } from '../../config';
 import { CallProvider } from '../../features/calls/CallProvider';
 import { GlobalSearchDialog } from '../../features/search/GlobalSearchDialog';
 import { conversationPreview } from '../../utils/messagePreview';
 import { directConversationID, groupConversationID } from '../../utils/conversation';
 import { decodeMessageText } from '../../services/aim-client/protocol';
 import { clearAllDrafts } from '../../utils/drafts';
+import { soundPlayer } from '../../services/soundPlayer';
+import { isPageBackgrounded, showSystemNotification } from '../../services/systemNotify';
+import { rtcEvents } from '../../services/rtc/events';
+import { CallState } from '../../services/rtc/client';
 
 const nav = [
   { label: '消息', path: '/app/conversations', icon: <ChatBubbleOutlined /> },
-  { label: '好友', path: '/app/contacts', icon: <PeopleOutlined /> },
-  { label: '群组', path: '/app/groups', icon: <GroupOutlined /> },
+  { label: '通讯录', path: '/app/contacts', icon: <ContactsOutlined /> },
   { label: '个人资料', path: '/app/profile', icon: <PersonOutlined /> },
   { label: '设置', path: '/app/settings', icon: <SettingsOutlined /> },
 ];
@@ -35,6 +38,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
   const ready = useAuthStore((s) => s.ready);
   const connection = useRuntimeStore((s) => s.connection);
   const setConnection = useRuntimeStore((s) => s.setConnection);
@@ -48,6 +52,12 @@ export function AppShell() {
   const [toast, setToast] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const notifiedRef = useRef<Set<string>>(new Set());
+
+  // 提前初始化提示音播放器：在任意点击/按键手势时解锁浏览器自动播放限制
+  useEffect(() => {
+    soundPlayer.init();
+    return () => { soundPlayer.dispose(); };
+  }, []);
 
   const refreshUnread = useCallback(async () => {
     try {
@@ -63,6 +73,12 @@ export function AppShell() {
   useEffect(() => {
     if (!user) return undefined;
     void refreshUnread();
+    const goLogin = (message: string) => {
+      sessionStorage.setItem('aim.loginNotice', message || '登录已过期，请重新登录');
+      aimClient.clearSession();
+      setUser(null);
+      navigate('/login', { replace: true });
+    };
     const offConn = aimClient.subscribeEvents('connection', (state) => {
       setConnection(state);
       setDiagnostics({ lastHeartbeatAt: aimClient.lastHeartbeatAt, lastError: aimClient.lastError });
@@ -70,22 +86,61 @@ export function AppShell() {
     });
     const offBeat = aimClient.subscribeEvents('heartbeat', (at) => { setDiagnostics({ lastHeartbeatAt: at }); });
     const offErr = aimClient.subscribeEvents('error', (message) => { setToast(message); setDiagnostics({ lastError: message }); });
-    const offKick = aimClient.subscribeEvents('kick', (message) => { setToast(message); sessionStorage.setItem('aim.loginNotice', message || '账号已在其他窗口或设备登录，请重新登录'); aimClient.clearSession(); navigate('/login'); });
-    const offConversation = aimClient.subscribeEvents('conversation', () => { void refreshUnread(); });
+    const offKick = aimClient.subscribeEvents('kick', (message) => { setToast(message); goLogin(message || '账号已在其他窗口或设备登录，请重新登录'); });
+    const offSessionExpired = aimClient.subscribeEvents('sessionExpired', (message) => { setToast(message); goLogin(message); });
+    const offTotalUnread = aimClient.subscribeEvents('totalUnread', setTotalUnread);
+    const offSelfInfo = aimClient.subscribeEvents('selfInfo', (next) => { if (next) setUser(next); });
+    // 角标/通知都由 message / totalUnread 事件直接驱动；这里只在事件到达时处理业务回调。
     const offMessage = aimClient.subscribeEvents('message', (message) => {
-      void refreshUnread();
       void handleIncomingNotification(message);
     });
+
+    // 来电事件 → 循环播放 live.wav + 后台系统通知；接听/拒绝/挂断/取消后停止铃声
+    const stopIncomingRingtone = () => soundPlayer.stopRingtone();
+    const offIncomingCall = rtcEvents.on('incomingCall', (item) => {
+      if (item.calleeID !== user.userID) return;
+      const prefs = useUiStore.getState();
+      const ringEnabled = prefs.soundEnabled && prefs.ringSoundEnabled;
+      if (ringEnabled) void soundPlayer.playRingtone(item.callID);
+      if (isPageBackgrounded()) {
+        const video = Number(item.callType) === 2;
+        showSystemNotification({
+          title: video ? '视频来电' : '语音来电',
+          body: `${item.callerID} 正在呼叫你`,
+          tag: `call-${item.callID}`,
+          silent: ringEnabled,
+          onClick: () => navigate('/app/conversations'),
+        });
+      }
+    });
+    const offIncomingList = rtcEvents.on('incoming', (calls) => {
+      const stillRinging = calls.some((item) => (
+        item.calleeID === user.userID
+        && (Number(item.state) === CallState.Initiating || Number(item.state) === CallState.Ringing)
+      ));
+      if (!stillRinging) stopIncomingRingtone();
+    });
+    const offCallState = rtcEvents.on('call', (next) => {
+      // 接听或主动发起通话后 call 变为非空，此时停止来电铃声
+      if (next) stopIncomingRingtone();
+    });
+
     // 多标签页同步：任一标签退出登录清空 aim.session 后，其余标签立即清理运行时状态并回到登录页
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'aim.session' && !e.newValue) {
         aimClient.clearSession();
+        setUser(null);
         navigate('/login', { replace: true });
       }
     };
     window.addEventListener('storage', onStorage);
-    return () => { offConn(); offBeat(); offErr(); offKick(); offConversation(); offMessage(); window.removeEventListener('storage', onStorage); };
-  }, [navigate, setConnection, setDiagnostics, refreshUnread, user]);
+    return () => {
+      offConn(); offBeat(); offErr(); offKick(); offSessionExpired(); offTotalUnread(); offSelfInfo(); offMessage();
+      offIncomingCall(); offIncomingList(); offCallState();
+      stopIncomingRingtone();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [navigate, setConnection, setDiagnostics, refreshUnread, setTotalUnread, setUser, user]);
 
   useEffect(() => {
     document.title = totalUnread > 0 ? `(${totalUnread}) AIM` : 'AIM';
@@ -124,25 +179,29 @@ export function AppShell() {
       if (oldest) notifiedRef.current.delete(oldest);
     }
     const cid = message.groupID ? groupConversationID(message.groupID) : directConversationID(message.sendID, message.recvID || user.userID);
-    const current = new URLSearchParams(location.search).get('c');
+    const current = new URLSearchParams(window.location.search).get('c');
     const activeNow = current === cid && document.hasFocus() && !document.hidden;
     if (activeNow) return;
     const prefs = useUiStore.getState();
     const conversations = await aimClient.getConversations().catch(() => []);
     const conv = conversations.find((item) => item.conversationID === cid);
     if (conv?.recvMsgOpt === 2) return;
-    if (prefs.soundEnabled) playNotificationSound();
-    if (prefs.notifyEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      try {
-        const body = prefs.notifyPreview
-          ? (conversationPreview(message.contentType, decodeMessageText(message.content), user.userID) || '你收到一条新消息')
-          : '你收到一条新消息';
-        const title = prefs.notifyPreview
-          ? (conv?.displayName || message.senderNickname || message.sendID)
-          : 'AIM';
-        const notification = new Notification(title, { body, tag: cid, icon: '/favicon.ico' });
-        notification.onclick = () => { window.focus(); navigate(`/app/conversations?c=${encodeURIComponent(cid)}`); notification.close(); };
-      } catch { /* 浏览器不支持通知时忽略 */ }
+    if (prefs.soundEnabled) void soundPlayer.playMessage();
+    if (prefs.notifyEnabled) {
+      const body = prefs.notifyPreview
+        ? (conversationPreview(message.contentType, decodeMessageText(message.content), user.userID) || '你收到一条新消息')
+        : '你收到一条新消息';
+      const title = prefs.notifyPreview
+        ? (conv?.displayName || message.senderNickname || message.sendID)
+        : 'AIM';
+      // 页面隐藏/失焦或其它会话收到消息时，通过浏览器系统通知提醒；点击通知聚焦窗口并跳转到该会话
+      showSystemNotification({
+        title,
+        body,
+        tag: cid,
+        silent: prefs.soundEnabled,
+        onClick: () => navigate(`/app/conversations?c=${encodeURIComponent(cid)}`),
+      });
     }
   };
 
@@ -177,8 +236,14 @@ export function AppShell() {
           <Box sx={{ minWidth: 0, flexGrow: 1 }}><Typography variant="body2" style={{ fontWeight: 600 }} noWrap>{user.nickname}</Typography><Typography variant="caption" color="text.secondary" noWrap>{connected ? '在线' : connection === 'reconnecting' ? '重连中' : '离线'}</Typography></Box>
           <Tooltip title="账号菜单"><IconButton size="small" onClick={(e) => setAnchor(e.currentTarget)}><SettingsOutlined fontSize="small" /></IconButton></Tooltip>
         </Box>
-        <Button fullWidth size="small" startIcon={connected ? <Wifi /> : <WifiOff />} color={connected ? 'success' : 'inherit'} onClick={() => navigate('/dev-tools')} sx={{ justifyContent: 'flex-start' }}>{connection}</Button>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75, textAlign: 'center' }}>内核：{AIM_TRANSPORT_LABEL}</Typography>
+        {ENABLE_DEVTOOLS ? (
+          <Button fullWidth size="small" startIcon={connected ? <Wifi /> : <WifiOff />} color={connected ? 'success' : 'inherit'} onClick={() => navigate('/dev-tools')} sx={{ justifyContent: 'flex-start' }}>{connection}</Button>
+        ) : (
+          <Typography variant="caption" color={connected ? 'success.main' : 'text.secondary'} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            {connected ? <Wifi sx={{ fontSize: 14 }} /> : <WifiOff sx={{ fontSize: 14 }} />}{connected ? '已连接' : connection === 'reconnecting' ? '重连中' : '离线'}
+          </Typography>
+        )}
+        {IS_DEV_TEST_ENV && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75, textAlign: 'center' }}>内核：{AIM_TRANSPORT_LABEL}</Typography>}
       </Box>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
         <MenuItem onClick={() => { setAnchor(null); navigate('/app/profile'); }}>个人资料</MenuItem>
@@ -206,23 +271,6 @@ export function AppShell() {
   );
 }
 
-function playNotificationSound(): void {
-  try {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-    osc.connect(gain); gain.connect(ctx.destination);
-    osc.start(); osc.stop(ctx.currentTime + 0.26);
-    window.setTimeout(() => void ctx.close().catch(() => undefined), 500);
-  } catch { /* 自动播放限制下忽略 */ }
-}
 
 
 

@@ -2,7 +2,7 @@ import axios, { type AxiosInstance } from 'axios';
 import { PLATFORM_ID } from '../../config';
 import { loadEndpoints, type AIMEndpoints } from './endpoints';
 import type {
-  AIMClientOptions, AIMEventMap, AIMUser, ConnectionState, Conversation, Friend, FriendRequest,
+  AIMClientOptions, AIMEventMap, AIMUser, BlackUser, ConnectionState, Conversation, Friend, FriendRequest,
   GroupInfo, GroupMember, MessageData, SearchMessageHit, MessageSearchParams, StrangerMsgRequest, UploadResult,
 } from '../../types/aim';
 import { bytesToBase64, decodePush, decodeSendResp, encodeMessageText, encodeWireMessage } from './protocol';
@@ -270,6 +270,20 @@ export class AIMClient {
     this.listeners.get(event)?.delete(listener as (payload: never) => void);
   }
 
+  subscribeAllEvents(_listener: (event: keyof AIMEventMap, payload: unknown) => void): () => void {
+    return () => undefined;
+  }
+
+  getEventDiagnostics(): {
+    sdk: { stats: Record<string, number>; recent: unknown[] };
+    counts: Record<string, number>;
+    recent: Array<{ event: string; errCode: number; errMsg: string; at: number; data?: unknown }>;
+    listenerErrors: number;
+    wildcardListeners: number;
+  } {
+    return { sdk: { stats: {}, recent: [] }, counts: {}, recent: [], listenerErrors: 0, wildcardListeners: 0 };
+  }
+
   async getConversations(): Promise<Conversation[]> {
     if (!this.currentUser) return [];
     let data: { conversationElems?: Conversation[] };
@@ -414,6 +428,10 @@ export class AIMClient {
     if (!this.currentUser) throw new AIMError('未登录');
     await this.request('/friend/delete_friend', { ownerUserID: this.currentUser.userID, friendUserID });
   }
+
+  async getBlackList(): Promise<BlackUser[]> { return []; }
+  async addBlack(_userID: string, _ex = ''): Promise<void> { throw new AIMError('当前运行内核不支持黑名单操作'); }
+  async removeBlack(_userID: string): Promise<void> { throw new AIMError('当前运行内核不支持黑名单操作'); }
 
   async createGroup(groupName: string, memberUserIDs: string[]): Promise<GroupInfo> {
     if (!this.currentUser) throw new AIMError('未登录');

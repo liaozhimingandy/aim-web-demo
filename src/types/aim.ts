@@ -89,6 +89,14 @@ export interface StrangerMsgRequest {
   createTime?: number;
 }
 
+export interface BlackUser {
+  userID: string;
+  nickname: string;
+  faceURL: string;
+  createTime?: number;
+  ex?: string;
+}
+
 export interface GroupInfo {
   groupID: string;
   groupName: string;
@@ -140,6 +148,18 @@ export interface MessageRevokedEvent {
   serverMsgID?: string;
 }
 
+export interface FriendEventPayload {
+  type: 'requestAdded' | 'requestDeleted' | 'requestAccepted' | 'requestRejected'
+    | 'friendAdded' | 'friendDeleted' | 'friendInfoChanged' | 'blackAdded' | 'blackDeleted';
+  data?: unknown;
+}
+
+export interface GroupEventPayload {
+  type: 'joined' | 'left' | 'infoChanged' | 'memberAdded' | 'memberRemoved' | 'memberInfoChanged' | 'dismissed';
+  groupID?: string;
+  data?: unknown;
+}
+
 export interface AIMEventMap {
   connection: ConnectionState;
   message: MessageData;
@@ -148,10 +168,26 @@ export interface AIMEventMap {
   syncFinished: boolean;
   kick: string;
   error: string;
+  /** 运行时 token 过期/失效，由事件回调统一清理登录态并返回登录页 */
+  sessionExpired: string;
   conversation: Conversation;
+  /** 未读总数变化（SDK OnTotalUnreadMessageCountChanged），用于直接更新角标与标题 */
+  totalUnread: number;
+  /** 好友/好友申请/黑名单变更，驱动通讯录与设置页刷新 */
+  friend: FriendEventPayload;
+  /** 群组/群成员变更，驱动群组页、会话详情与当前聊天页刷新 */
+  group: GroupEventPayload;
+  /** 本人资料被其他端更新（SDK OnSelfInfoUpdated） */
+  selfInfo: AIMUser | null;
+  /** 消息被其他端编辑（SDK OnRecvMessageModified） */
+  messageModified: MessageData;
+  /** 消息被删除（SDK OnMsgDeleted） */
+  messageDeleted: string;
+  /** SDK 收到自定义业务消息，原样透传给页面 */
+  customBusiness: unknown;
   /** 内核任意事件的时间戳，用于诊断页展示「最近心跳」 */
   heartbeat: number;
-  /** 单聊已读回执（SDK OnRecvC2CReadReceipt） */
+  /** 单聊/群聊已读回执（SDK OnRecvC2CReadReceipt / OnRecvGroupReadReceipt） */
   readReceipt: { userID: string; msgIDList: string[]; readTime: number; sessionType?: number };
   /** 输入状态变化（SDK OnConversationUserInputStatusChanged） */
   typing: { conversationID: string; userID: string; platformIDs: number[]; active: boolean; updatedAt: number };

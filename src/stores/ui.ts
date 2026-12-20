@@ -15,6 +15,7 @@ export const useUiStore = create<{
   themeMode: ThemeMode;
   notifyEnabled: boolean;
   soundEnabled: boolean;
+  ringSoundEnabled: boolean;
   notifyPreview: boolean;
   enterToSend: boolean;
   showMessageTime: boolean;
@@ -22,6 +23,7 @@ export const useUiStore = create<{
   setThemeMode: (m: ThemeMode) => void;
   setNotifyEnabled: (v: boolean) => void;
   setSoundEnabled: (v: boolean) => void;
+  setRingSoundEnabled: (v: boolean) => void;
   setNotifyPreview: (v: boolean) => void;
   setEnterToSend: (v: boolean) => void;
   setShowMessageTime: (v: boolean) => void;
@@ -30,6 +32,7 @@ export const useUiStore = create<{
   themeMode: (localStorage.getItem('aim.theme') as ThemeMode) || 'system',
   notifyEnabled: readBool('aim.notify', true),
   soundEnabled: readBool('aim.sound', true),
+  ringSoundEnabled: readBool('aim.sound.ring', true),
   notifyPreview: readBool('aim.notify.preview', true),
   enterToSend: readBool('aim.enterToSend', true),
   showMessageTime: readBool('aim.showMessageTime', true),
@@ -37,6 +40,7 @@ export const useUiStore = create<{
   setThemeMode: (mode) => { localStorage.setItem('aim.theme', mode); set({ themeMode: mode }); },
   setNotifyEnabled: (value) => { writeBool('aim.notify', value); set({ notifyEnabled: value }); },
   setSoundEnabled: (value) => { writeBool('aim.sound', value); set({ soundEnabled: value }); },
+  setRingSoundEnabled: (value) => { writeBool('aim.sound.ring', value); set({ ringSoundEnabled: value }); },
   setNotifyPreview: (value) => { writeBool('aim.notify.preview', value); set({ notifyPreview: value }); },
   setEnterToSend: (value) => { writeBool('aim.enterToSend', value); set({ enterToSend: value }); },
   setShowMessageTime: (value) => { writeBool('aim.showMessageTime', value); set({ showMessageTime: value }); },

@@ -4,14 +4,15 @@ import { loadEndpoints, type AIMEndpoints } from '../aim-client/endpoints';
 import { AIMError } from '../aim-client/AIMClient';
 import { bytesToBase64, decodeMessageText, encodeMessageText } from '../aim-client/protocol';
 import { conversationPeer, directConversationID } from '../../utils/conversation';
+import { loadStoredSession, removeStoredSession, saveStoredSession } from '../../utils/authSession';
 import { NOTICE_LABELS } from '../../utils/messageContent';
 import {
   clearFailedMessage, clearSendFailure, listFailedMessages, listSendFailureIDs, loadSendFailure,
   saveFailedMessage, saveSendFailure,
 } from '../../utils/sendFailure';
-import { bindEventCallback, loadWasmSdk, unwrapGoResult, type GoSdkEvent } from './sdk';
+import { bindEventCallback, getWasmEventDiagnostics, loadWasmSdk, unwrapGoResult, type GoSdkEvent } from './sdk';
 import type {
-  AIMClientOptions, AIMEventMap, AIMUser, ConnectionState, Conversation, Friend, FriendRequest,
+  AIMClientOptions, AIMEventMap, AIMUser, BlackUser, ConnectionState, Conversation, Friend, FriendRequest,
   GroupInfo, GroupMember, HistoryPage, MessageData, SearchMessageHit, MessageSearchParams, StrangerMsgRequest, UploadResult,
 } from '../../types/aim';
 
@@ -151,6 +152,10 @@ export class WasmAIMClient {
   private options: AIMClientOptions;
   private readonly http: AxiosInstance;
   private listeners = new Map<keyof AIMEventMap, Set<(payload: never) => void>>();
+  private anyListeners = new Set<(event: keyof AIMEventMap, payload: unknown) => void>();
+  private eventCounts = new Map<string, number>();
+  private recentSdkEvents: Array<{ event: string; errCode: number; errMsg: string; at: number; data?: unknown }> = [];
+  private listenerErrors = 0;
   private token = '';
   private currentUser: AIMUser | null = null;
   private state: ConnectionState = 'idle';
@@ -199,16 +204,12 @@ export class WasmAIMClient {
       // 预加载失败不回退阻塞登录页，点击登录时会重试并把真实错误显示出来
       this.lastError = describeError(error);
     }
-    const saved = localStorage.getItem('aim.session');
-    if (!saved) return;
-    try {
-      const session = JSON.parse(saved) as { token: string; user: AIMUser };
-      if (session.token && session.user?.userID) {
-        this.token = session.token;
-        this.currentUser = session.user;
-      }
-    } catch {
-      localStorage.removeItem('aim.session');
+    // 使用本地持久化会话恢复登录态：只有 JWT 明确过期或数据损坏时才清理；
+    // 网络抖动/内核加载失败不能清空 aim.session，后续 connect 会自动重试。
+    const session = loadStoredSession();
+    if (session) {
+      this.token = session.token;
+      this.currentUser = session.user;
     }
   }
 
@@ -248,13 +249,12 @@ export class WasmAIMClient {
     const payload = resp.data;
     if (payload.errCode !== 0) {
       const raw = payload.errMsg || '登录态校验失败';
-      const message = /token/i.test(raw)
-        ? `登录态已失效或 Token 无效（${raw}），请重新登录`
-        : raw;
+      const tokenRelated = /token|登录态|未登录|未授权/i.test(raw) || (payload.errCode >= 1501 && payload.errCode <= 1507);
+      const message = tokenRelated ? `登录态已失效或 Token 无效（${raw}），请重新登录` : raw;
       this.lastError = message;
       this.setState('error');
       this.emit('error', message);
-      throw new AIMError(message, payload.errCode);
+      throw new AIMError(message, tokenRelated ? 1507 : payload.errCode);
     }
     const users = payload.data?.usersInfo ?? [];
     if (!users.some((u) => String(u.userID ?? '') === this.currentUser!.userID)) {
@@ -274,7 +274,7 @@ export class WasmAIMClient {
     this.token = resp.data.data.token;
     this.currentUser = resp.data.data.user;
     this.latestOverrides.clear();
-    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    saveStoredSession(this.token, this.currentUser);
     await this.sdkLogin();
     return this.currentUser;
   }
@@ -287,7 +287,7 @@ export class WasmAIMClient {
     this.token = resp.data.data.token;
     this.currentUser = resp.data.data.user;
     this.latestOverrides.clear();
-    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    saveStoredSession(this.token, this.currentUser);
     await this.sdkLogin();
     return this.currentUser;
   }
@@ -324,7 +324,7 @@ export class WasmAIMClient {
 
     this.latestOverrides.clear();
     this.historyCursor.clear();
-    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    saveStoredSession(this.token, this.currentUser);
     await this.sdkLogin();
     return this.currentUser;
   }
@@ -336,7 +336,7 @@ export class WasmAIMClient {
     this.historyCursor.clear();
     this.latestOverrides.clear();
     this.connectedAt = 0;
-    localStorage.removeItem('aim.session');
+    removeStoredSession();
     this.setState('disconnected');
   }
 
@@ -349,7 +349,7 @@ export class WasmAIMClient {
     this.historyCursor.clear();
     this.latestOverrides.clear();
     this.connectedAt = 0;
-    localStorage.removeItem('aim.session');
+    removeStoredSession();
     this.setState('disconnected');
   }
 
@@ -380,6 +380,29 @@ export class WasmAIMClient {
 
   unsubscribeEvents<K extends keyof AIMEventMap>(event: K, listener: Listener<K>): void {
     this.listeners.get(event)?.delete(listener as (payload: never) => void);
+  }
+
+  /** 订阅所有业务事件（通配），主要用于 DevTools 事件监控与全局埋点。 */
+  subscribeAllEvents(listener: (event: keyof AIMEventMap, payload: unknown) => void): () => void {
+    this.anyListeners.add(listener);
+    return () => this.anyListeners.delete(listener);
+  }
+
+  /** 事件分发诊断：SDK 内核事件统计 + Web 业务事件计数与最近内核事件。 */
+  getEventDiagnostics(): {
+    sdk: { stats: Record<string, number>; recent: GoSdkEvent[] };
+    counts: Record<string, number>;
+    recent: Array<{ event: string; errCode: number; errMsg: string; at: number; data?: unknown }>;
+    listenerErrors: number;
+    wildcardListeners: number;
+  } {
+    return {
+      sdk: getWasmEventDiagnostics(),
+      counts: Object.fromEntries(this.eventCounts),
+      recent: this.recentSdkEvents.slice(-80),
+      listenerErrors: this.listenerErrors,
+      wildcardListeners: this.anyListeners.size,
+    };
   }
 
   async getConversations(): Promise<Conversation[]> {
@@ -750,6 +773,28 @@ export class WasmAIMClient {
   async deleteFriend(friendUserID: string): Promise<void> {
     if (!this.currentUser) throw new AIMError('未登录');
     await this.request('/friend/delete_friend', { ownerUserID: this.currentUser.userID, friendUserID });
+  }
+
+  async getBlackList(): Promise<BlackUser[]> {
+    const raw = await this.goCall<string>('getBlackList', genOperationID());
+    const list = typeof raw === 'string' ? parseJson<Array<Record<string, unknown>>>(raw) : raw;
+    return (Array.isArray(list) ? list : []).map((item) => ({
+      userID: String(item.userID ?? item.blockUserID ?? ''),
+      nickname: String(item.nickname ?? ''),
+      faceURL: String(item.faceURL ?? ''),
+      createTime: Number(item.createTime) || undefined,
+      ex: typeof item.ex === 'string' ? item.ex : undefined,
+    })).filter((item) => item.userID);
+  }
+
+  async addBlack(userID: string, ex = ''): Promise<void> {
+    if (!userID.trim()) throw new AIMError('用户 ID 不能为空');
+    await this.goCall('addBlack', genOperationID(), userID.trim(), ex);
+  }
+
+  async removeBlack(userID: string): Promise<void> {
+    if (!userID.trim()) throw new AIMError('用户 ID 不能为空');
+    await this.goCall('removeBlack', genOperationID(), userID.trim());
   }
 
   async createGroup(groupName: string, memberUserIDs: string[]): Promise<GroupInfo> {
@@ -1389,6 +1434,11 @@ export class WasmAIMClient {
   private onSdkEvent(payloadJson: string): void {
     let event: GoSdkEvent;
     try { event = JSON.parse(payloadJson) as GoSdkEvent; } catch { return; }
+    // 内核事件先落入诊断环形缓冲与计数，再做业务分发；DevTools 可实时看到事件流。
+    const eventName = String(event.event || 'unknown');
+    this.eventCounts.set(eventName, (this.eventCounts.get(eventName) || 0) + 1);
+    this.recentSdkEvents.push({ event: eventName, errCode: Number(event.errCode) || 0, errMsg: String(event.errMsg || ''), at: Date.now(), data: event.data });
+    if (this.recentSdkEvents.length > 120) this.recentSdkEvents.splice(0, this.recentSdkEvents.length - 120);
     // 任何内核事件都说明链路还活着，用它刷新「最近心跳」，避免诊断页永远显示“等待中”
     this.lastHeartbeatAt = Date.now();
     this.emit('heartbeat', this.lastHeartbeatAt);
@@ -1412,11 +1462,22 @@ export class WasmAIMClient {
         this.emit('kick', event.errMsg || '账号在其它设备登录');
         break;
       case 'OnUserTokenExpired':
-        this.emit('error', 'Token 已过期，请重新登录');
+        this.lastError = 'Token 已过期，请重新登录';
+        this.setState('error');
+        this.emit('sessionExpired', '登录已过期，请重新登录');
         break;
-      case 'OnUserTokenInvalid':
-        this.emit('error', typeof event.data === 'string' ? event.data : 'Token 无效');
+      case 'OnUserTokenInvalid': {
+        const reason = typeof event.data === 'string' ? event.data : 'Token 无效';
+        this.lastError = reason;
+        this.setState('error');
+        this.emit('sessionExpired', reason || 'Token 无效，请重新登录');
         break;
+      }
+      case 'OnTotalUnreadMessageCountChanged': {
+        const total = Number(event.data);
+        if (Number.isFinite(total)) this.emit('totalUnread', Math.max(0, total));
+        break;
+      }
       case 'OnRecvNewMessage':
       case 'OnRecvOfflineNewMessage':
       case 'OnRecvOnlineOnlyMessage': {
@@ -1463,19 +1524,109 @@ export class WasmAIMClient {
         }
         break;
       }
-      case 'OnRecvC2CReadReceipt': {
-        const list = typeof event.data === 'string' ? parseJson<Array<Record<string, unknown>>>(event.data) : undefined;
-        (Array.isArray(list) ? list : []).forEach((item) => {
+      case 'OnRecvC2CReadReceipt':
+      case 'OnRecvGroupReadReceipt': {
+        const isGroupReceipt = event.event === 'OnRecvGroupReadReceipt';
+        const rawReceipt = typeof event.data === 'string' ? event.data : '';
+        const parsed = parseJson<unknown>(rawReceipt);
+        const receiptList = Array.isArray(parsed)
+          ? parsed
+          : (parsed && typeof parsed === 'object' ? [parsed] : []);
+        const list = receiptList as Array<Record<string, unknown>>;
+        list.forEach((item) => {
           const ids = Array.isArray(item.msgIDList) ? item.msgIDList.map((v) => String(v)).filter(Boolean) : [];
           this.emit('readReceipt', {
             userID: String(item.userID || ''),
             msgIDList: ids,
             readTime: Number(item.readTime) || Date.now(),
-            sessionType: Number(item.sessionType) || 1,
+            sessionType: Number(item.sessionType) || (isGroupReceipt ? 2 : 1),
           });
         });
         break;
       }
+      case 'OnRecvMessageModified': {
+        const raw = parseEventData(event.data) as SdkMsg | undefined;
+        if (raw && raw.clientMsgID) {
+          const mapped = this.mapMessage(raw, 'received');
+          const cid = this.conversationIDOf(raw);
+          const preview = this.latestPreviewOfSdkMsg(raw);
+          if (cid && preview) this.rememberLatest(cid, preview);
+          this.emit('messageModified', mapped);
+        }
+        break;
+      }
+      case 'OnMsgDeleted': {
+        const raw = parseEventData(event.data);
+        let clientMsgID = '';
+        if (typeof raw === 'string') clientMsgID = raw.replace(/^"|"$/g, '');
+        else if (raw && typeof raw === 'object') {
+          const obj = raw as Record<string, unknown>;
+          clientMsgID = String(obj.clientMsgID || obj.clientMsgId || '');
+        }
+        if (clientMsgID) this.emit('messageDeleted', clientMsgID);
+        break;
+      }
+      case 'OnFriendApplicationAdded':
+      case 'OnFriendApplicationDeleted':
+      case 'OnFriendApplicationAccepted':
+      case 'OnFriendApplicationRejected':
+      case 'OnFriendAdded':
+      case 'OnFriendDeleted':
+      case 'OnFriendInfoChanged':
+      case 'OnBlackAdded':
+      case 'OnBlackDeleted': {
+        const map: Record<string, 'requestAdded' | 'requestDeleted' | 'requestAccepted' | 'requestRejected' | 'friendAdded' | 'friendDeleted' | 'friendInfoChanged' | 'blackAdded' | 'blackDeleted'> = {
+          OnFriendApplicationAdded: 'requestAdded',
+          OnFriendApplicationDeleted: 'requestDeleted',
+          OnFriendApplicationAccepted: 'requestAccepted',
+          OnFriendApplicationRejected: 'requestRejected',
+          OnFriendAdded: 'friendAdded',
+          OnFriendDeleted: 'friendDeleted',
+          OnFriendInfoChanged: 'friendInfoChanged',
+          OnBlackAdded: 'blackAdded',
+          OnBlackDeleted: 'blackDeleted',
+        };
+        this.emit('friend', { type: map[event.event], data: parseEventData(event.data) });
+        break;
+      }
+      case 'OnJoinedGroupAdded':
+      case 'OnJoinedGroupDeleted':
+      case 'OnGroupInfoChanged':
+      case 'OnGroupDismissed':
+      case 'OnGroupMemberAdded':
+      case 'OnGroupMemberDeleted':
+      case 'OnGroupMemberInfoChanged': {
+        const map: Record<string, 'joined' | 'left' | 'infoChanged' | 'memberAdded' | 'memberRemoved' | 'memberInfoChanged' | 'dismissed'> = {
+          OnJoinedGroupAdded: 'joined',
+          OnJoinedGroupDeleted: 'left',
+          OnGroupInfoChanged: 'infoChanged',
+          OnGroupDismissed: 'dismissed',
+          OnGroupMemberAdded: 'memberAdded',
+          OnGroupMemberDeleted: 'memberRemoved',
+          OnGroupMemberInfoChanged: 'memberInfoChanged',
+        };
+        const data = parseEventData(event.data);
+        this.emit('group', { type: map[event.event], groupID: extractGroupID(data), data });
+        break;
+      }
+      case 'OnSelfInfoUpdated': {
+        const parsed = parseEventData(event.data);
+        if (this.currentUser && parsed && typeof parsed === 'object') {
+          const info = parsed as Partial<AIMUser>;
+          const next: AIMUser = {
+            ...this.currentUser,
+            nickname: typeof info.nickname === 'string' ? info.nickname : this.currentUser.nickname,
+            faceURL: typeof info.faceURL === 'string' ? info.faceURL : this.currentUser.faceURL,
+          };
+          this.currentUser = next;
+          saveStoredSession(this.token, next);
+          this.emit('selfInfo', next);
+        }
+        break;
+      }
+      case 'OnRecvCustomBusinessMessage':
+        this.emit('customBusiness', parseEventData(event.data));
+        break;
       case 'OnConversationUserInputStatusChanged': {
         const raw = typeof event.data === 'string' ? parseJson<Record<string, unknown>>(event.data) : undefined;
         if (raw) {
@@ -1519,7 +1670,23 @@ export class WasmAIMClient {
   }
 
   private emit<K extends keyof AIMEventMap>(event: K, payload: AIMEventMap[K]): void {
-    this.listeners.get(event)?.forEach((listener) => (listener as (payload: AIMEventMap[K]) => void)(payload));
+    // 单个监听器异常不能阻断其它监听器，也不能让内核事件回调抛出到 Go runtime。
+    this.listeners.get(event)?.forEach((listener) => {
+      try {
+        (listener as (payload: AIMEventMap[K]) => void)(payload);
+      } catch (error) {
+        this.listenerErrors += 1;
+        console.warn(`[aim] listener for "${String(event)}" threw`, error);
+      }
+    });
+    this.anyListeners.forEach((listener) => {
+      try {
+        listener(event, payload);
+      } catch (error) {
+        this.listenerErrors += 1;
+        console.warn('[aim] wildcard listener threw', error);
+      }
+    });
   }
 
   private rawCall(name: string, ...args: unknown[]): unknown {
@@ -1665,6 +1832,19 @@ export class WasmAIMClient {
 function parseJson<T>(value: string | undefined): T | undefined {
   if (!value) return undefined;
   try { return JSON.parse(value) as T; } catch { return undefined; }
+}
+
+function parseEventData(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  return parseJson<unknown>(value) ?? value;
+}
+
+function extractGroupID(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const obj = data as Record<string, unknown>;
+  const nested = obj.groupInfo as Record<string, unknown> | undefined;
+  const id = String(obj.groupID || nested?.groupID || '');
+  return id || undefined;
 }
 
 /** 返回可尝试的对象存储上传地址：同源代理优先，其次原始地址。 */
