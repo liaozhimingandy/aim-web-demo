@@ -9,10 +9,11 @@ import {
 } from '@mui/icons-material';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { aimClient, AIM_TRANSPORT_LABEL } from '../../services/aim/client';
+import { clearQrCredentials } from '../../services/auth/qrLogin';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
 import { useUiStore } from '../../stores/ui';
-import { ENABLE_DEVTOOLS, IS_DEV_TEST_ENV } from '../../config';
+import { APP_NAME, ENABLE_DEVTOOLS, IS_DEV_TEST_ENV } from '../../config';
 import { CallProvider } from '../../features/calls/CallProvider';
 import { GlobalSearchDialog } from '../../features/search/GlobalSearchDialog';
 import { conversationPreview } from '../../utils/messagePreview';
@@ -76,6 +77,7 @@ export function AppShell() {
     const goLogin = (message: string) => {
       sessionStorage.setItem('aim.loginNotice', message || '登录已过期，请重新登录');
       aimClient.clearSession();
+      clearQrCredentials();
       setUser(null);
       navigate('/login', { replace: true });
     };
@@ -143,7 +145,7 @@ export function AppShell() {
   }, [navigate, setConnection, setDiagnostics, refreshUnread, setTotalUnread, setUser, user]);
 
   useEffect(() => {
-    document.title = totalUnread > 0 ? `(${totalUnread}) AIM` : 'AIM';
+    document.title = totalUnread > 0 ? `(${totalUnread}) ${APP_NAME}` : APP_NAME;
   }, [totalUnread]);
 
   useEffect(() => {
@@ -193,7 +195,7 @@ export function AppShell() {
         : '你收到一条新消息';
       const title = prefs.notifyPreview
         ? (conv?.displayName || message.senderNickname || message.sendID)
-        : 'AIM';
+        : APP_NAME;
       // 页面隐藏/失焦或其它会话收到消息时，通过浏览器系统通知提醒；点击通知聚焦窗口并跳转到该会话
       showSystemNotification({
         title,
@@ -208,7 +210,7 @@ export function AppShell() {
   const content = (
     <>
       <Toolbar sx={{ px: 2 }}>
-        <Typography variant="h6" sx={{ fontWeight: 800, letterSpacing: -0.5, flexGrow: 1 }}>AIM</Typography>
+        <Typography variant="h6" sx={{ fontWeight: 800, letterSpacing: -0.5, flexGrow: 1 }}>{APP_NAME}</Typography>
         <Tooltip title="全局搜索 (Ctrl/Cmd + K)"><IconButton onClick={() => setSearchOpen(true)}><SearchOutlined /></IconButton></Tooltip>
         <Tooltip title={`主题：${themeMode === 'light' ? '浅色' : themeMode === 'dark' ? '深色' : '跟随系统'}（点击切换）`}>
           <IconButton onClick={() => setThemeMode(themeMode === 'light' ? 'dark' : themeMode === 'dark' ? 'system' : 'light')}>
@@ -248,7 +250,7 @@ export function AppShell() {
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
         <MenuItem onClick={() => { setAnchor(null); navigate('/app/profile'); }}>个人资料</MenuItem>
         <MenuItem onClick={() => { setAnchor(null); navigate('/app/settings'); }}>设置</MenuItem>
-        <MenuItem onClick={async () => { setAnchor(null); clearAllDrafts(); await aimClient.logout(); navigate('/login'); }}><ListItemIcon><Logout fontSize="small" /></ListItemIcon>退出登录</MenuItem>
+        <MenuItem onClick={async () => { setAnchor(null); clearAllDrafts(); await aimClient.logout(); clearQrCredentials(); navigate('/login'); }}><ListItemIcon><Logout fontSize="small" /></ListItemIcon>退出登录</MenuItem>
       </Menu>
     </>
   );
@@ -258,7 +260,7 @@ export function AppShell() {
         <AppBar position="fixed" color="inherit" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
           <Toolbar>
             <IconButton edge="start" aria-label="打开导航菜单" onClick={() => setDrawer(true)}><MenuIcon /></IconButton>
-            <Typography style={{ fontWeight: 700 }} sx={{ flexGrow: 1 }}>AIM{totalUnread > 0 ? `（${totalUnread}）` : ''}</Typography>
+            <Typography style={{ fontWeight: 700 }} sx={{ flexGrow: 1 }}>{APP_NAME}{totalUnread > 0 ? `（${totalUnread}）` : ''}</Typography>
             <IconButton aria-label="全局搜索" onClick={() => setSearchOpen(true)}><SearchOutlined /></IconButton>
           </Toolbar>
         </AppBar>
