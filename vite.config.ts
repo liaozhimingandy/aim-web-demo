@@ -4,9 +4,10 @@ import { defineConfig, type ProxyOptions } from 'vite';
 const base = process.env.VITE_BASE_PATH || '/';
 
 // 对象下载 302 会跳转到对象存储直链；开发/预览代理把它改写成同源 /rustfs，避免前端 fetch 跟随重定向时被 CORS 拦截。
+// 统一用 localhost 指向本机服务：Docker Desktop/WSL 的端口可能只监听 IPv6（::1），写死 127.0.0.1 会 ECONNREFUSED 导致 502。
 const proxy: Record<string, ProxyOptions> = {
   '/api': {
-    target: 'http://127.0.0.1:10002',
+    target: 'http://localhost:10002',
     changeOrigin: true,
     rewrite: (path: string) => path.replace(/^\/api/, ''),
     configure: (proxyServer) => {
@@ -18,10 +19,10 @@ const proxy: Record<string, ProxyOptions> = {
       });
     },
   },
-  '/broker': { target: 'http://127.0.0.1:3001', changeOrigin: true, rewrite: (path: string) => path.replace(/^\/broker/, '') },
-  '/gateway': { target: 'ws://127.0.0.1:10001', ws: true, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/gateway/, '') },
+  '/broker': { target: 'http://localhost:3001', changeOrigin: true, rewrite: (path: string) => path.replace(/^\/broker/, '') },
+  '/gateway': { target: 'ws://localhost:10001', ws: true, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/gateway/, '') },
   // 对象存储（RustFS S3 端口 10005）：浏览器直传跨源会被 CORS 拦截，统一走同源代理
-  '/rustfs': { target: 'http://127.0.0.1:10005', changeOrigin: true, rewrite: (path: string) => path.replace(/^\/rustfs/, '') },
+  '/rustfs': { target: 'http://localhost:10005', changeOrigin: true, rewrite: (path: string) => path.replace(/^\/rustfs/, '') },
 };
 
 export default defineConfig({
