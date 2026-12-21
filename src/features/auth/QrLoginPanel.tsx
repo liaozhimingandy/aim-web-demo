@@ -10,7 +10,7 @@ const POLL_FALLBACK_MS = 2000;
 
 const phaseHint: Record<QrPhase, string> = {
   loading: '正在生成登录二维码…',
-  waiting: '打开 AIM App，进入「设置 → 扫一扫」扫描二维码',
+  waiting: '打开 AIM App，在「发现 → 扫一扫」扫描二维码',
   scanned: '已扫码，请在手机上确认本次登录',
   confirmed: '手机已确认，正在下发登录凭证…',
   expired: '二维码已过期，请刷新后重新扫描',
