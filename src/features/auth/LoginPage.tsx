@@ -16,6 +16,15 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const setUser = useAuthStore((s) => s.setUser);
+  const setReady = useAuthStore((s) => s.setReady);
+  // 登录页空闲时先预取应用壳/消息页 chunk，扫码成功后可立即渲染，避免白屏等待或动态加载失败
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void import('../../components/layout/AppShell');
+      void import('../conversations/ConversationsPage');
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, []);
   // 生产环境只有扫码登录；测试/开发环境额外允许直接粘贴 AIM Token（?mode=token 可直接打开）。
   const [mode, setMode] = useState<LoginMode>(
     ALLOW_TOKEN_LOGIN && searchParams.get('mode') === 'token' ? 'token' : 'qr',
@@ -36,6 +45,7 @@ export function LoginPage() {
     setBusy(true); setError('');
     try {
       const user = await aimClient.loginWithToken(tokenValue, tokenUserID);
+      setReady(true);
       setUser(user);
       navigate('/app/conversations', { replace: true });
     } catch (err) {
@@ -51,12 +61,14 @@ export function LoginPage() {
     try {
       const user = await aimClient.loginWithToken(login.access_token, login.user_id);
       saveQrCredentials(login);
+      // 登录页可能早于 Bootstrap 的 ready 状态完成切换：先把 ready 置 true，防止 AppShell 首帧返回空
+      setReady(true);
       setUser(user);
       navigate('/app/conversations', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '扫码登录失败');
     }
-  }, [navigate, setUser]);
+  }, [navigate, setReady, setUser]);
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2, bgcolor: 'background.default' }}>

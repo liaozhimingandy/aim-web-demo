@@ -78,8 +78,9 @@ export function QrLoginPanel({ onSuccess }: { onSuccess: (login: QrLoginToken) =
   }, [start]);
 
   // 倒计时：二维码过期后立刻停止轮询并提示刷新，避免用户在过期二维码上干等。
+  // 已确认（confirmed）后不再把状态改成过期，否则登录凭证换取的几秒里会被倒计时打断。
   useEffect(() => {
-    if (phase !== 'waiting' && phase !== 'scanned' && phase !== 'confirmed') return undefined;
+    if (phase !== 'waiting' && phase !== 'scanned') return undefined;
     const timer = window.setInterval(() => {
       const left = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
       setRemaining(left);
@@ -104,6 +105,8 @@ export function QrLoginPanel({ onSuccess }: { onSuccess: (login: QrLoginToken) =
           case 'COMPLETED':
             if (result.login?.access_token) {
               finishedRef.current = true;
+              // 已完成领取：清掉会话引用，组件卸载时不需要再调 cancel
+              sessionRef.current = null;
               setPhase('confirmed');
               setNotice('登录成功，正在同步消息…');
               await onSuccess(result.login);

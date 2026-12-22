@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AppBar, Avatar, Badge, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText,
+  AppBar, Avatar, Badge, Box, CircularProgress, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText,
   Menu, MenuItem, Snackbar, Toolbar, Tooltip, Typography, useMediaQuery, useTheme, Alert, Button,
 } from '@mui/material';
 import {
   ChatBubbleOutlined, ContactsOutlined, PersonOutlined, SettingsOutlined, DarkModeOutlined, LightModeOutlined,
   BrightnessAutoOutlined, Menu as MenuIcon, Logout, BugReport, Wifi, WifiOff, SearchOutlined,
 } from '@mui/icons-material';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { aimClient, AIM_TRANSPORT_LABEL } from '../../services/aim/client';
 import { clearQrCredentials } from '../../services/auth/qrLogin';
 import { useAuthStore } from '../../stores/auth';
@@ -164,9 +164,16 @@ export function AppShell() {
     if (mobile) setDrawer(false);
   }, [location.pathname, mobile]);
 
-  useEffect(() => { if (ready && !user) navigate('/login'); }, [ready, user, navigate]);
-  if (!ready) return null;
-  if (!user) return null;
+  useEffect(() => { if (ready && !user) navigate('/login', { replace: true }); }, [ready, user, navigate]);
+  // 不再返回 null：即使状态短暂不同步也给出可见反馈或跳回登录页，避免扫码成功后白屏
+  if (!ready) {
+    return (
+      <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', bgcolor: 'background.default' }}>
+        <CircularProgress size={28} />
+      </Box>
+    );
+  }
+  if (!user) return <Navigate to="/login" replace />;
   const connected = connection === 'connected';
 
   const handleIncomingNotification = async (message: { clientMsgID?: string; sendID: string; groupID?: string; recvID?: string; sendTime?: number; contentType: number; content: string; senderNickname?: string }) => {

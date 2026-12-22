@@ -1,6 +1,6 @@
-import { lazy, Suspense } from 'react';
+import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import { Box, CircularProgress } from '@mui/material';
+import { Box, Button, CircularProgress, Stack, Typography } from '@mui/material';
 import { LoginPage } from '../features/auth/LoginPage';
 import { RegisterPage } from '../features/auth/RegisterPage';
 import { ENABLE_DEVTOOLS } from '../config';
@@ -13,6 +13,35 @@ const ProfilePage = lazy(() => import('../features/profile/ProfilePage').then((m
 const SettingsPage = lazy(() => import('../features/profile/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const DevToolsPage = lazy(() => import('../features/devtools/DevToolsPage').then((m) => ({ default: m.DevToolsPage })));
 
+class RouteErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[aim-web] route render failed', error, info);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 3, bgcolor: 'background.default' }}>
+          <Stack spacing={1.5} sx={{ maxWidth: 420, alignItems: 'center', textAlign: 'center' }}>
+            <Typography variant="h6" sx={{ fontWeight: 700 }}>页面加载出现异常</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {this.state.error.message || '请刷新页面重试'}
+            </Typography>
+            <Button variant="contained" onClick={() => window.location.reload()}>刷新页面</Button>
+          </Stack>
+        </Box>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function RouteFallback() {
   return (
     <Box sx={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
@@ -23,8 +52,9 @@ function RouteFallback() {
 
 export function AppRouter() {
   return (
-    <Suspense fallback={<RouteFallback />}>
-      <Routes>
+    <RouteErrorBoundary>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/app" element={<AppShell />}>
@@ -38,7 +68,8 @@ export function AppRouter() {
         </Route>
         <Route path="/dev-tools" element={ENABLE_DEVTOOLS ? <DevToolsPage /> : <Navigate to="/app/conversations" replace />} />
         <Route path="*" element={<Navigate to="/app/conversations" replace />} />
-      </Routes>
-    </Suspense>
+        </Routes>
+      </Suspense>
+    </RouteErrorBoundary>
   );
 }
