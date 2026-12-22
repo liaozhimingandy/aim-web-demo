@@ -25,20 +25,25 @@ interface AIMWasmFacade {
   load(options?: Record<string, unknown>): Promise<void>;
   unwrap<T>(value: unknown): T;
   bindHandler(): void;
-  getRuntimeFailure(): string;
-  on(typeOrListener: string | ((payload: GoSdkEvent) => void), listener?: (payload: GoSdkEvent) => void): () => void;
-  onEvent(listener: (payload: GoSdkEvent) => void): () => void;
-  once(type: string, listener: (payload: GoSdkEvent) => void): () => void;
-  onPrefix(prefix: string, listener: (payload: GoSdkEvent) => void): () => void;
-  onAny(listener: (payload: GoSdkEvent) => void): () => void;
-  off(type?: string, listener?: (payload: GoSdkEvent) => void): void;
-  waitFor(type: string, options?: { timeoutMs?: number; predicate?: (payload: GoSdkEvent) => boolean; signal?: AbortSignal }): Promise<GoSdkEvent>;
-  getEventStats(): Record<string, number>;
-  getRecentEvents(limit?: number): GoSdkEvent[];
+  getRuntimeFailure?(): string;
+  on?(typeOrListener: string | ((payload: GoSdkEvent) => void), listener?: (payload: GoSdkEvent) => void): () => void;
+  onEvent?(typeOrListener: string | ((payload: GoSdkEvent) => void), listener?: (payload: GoSdkEvent) => void): () => void;
+  once?(type: string, listener: (payload: GoSdkEvent) => void): () => void;
+  onPrefix?(prefix: string, listener: (payload: GoSdkEvent) => void): () => void;
+  onAny?(listener: (payload: GoSdkEvent) => void): () => void;
+  off?(type?: string, listener?: (payload: GoSdkEvent) => void): void;
+  waitFor?(type: string, options?: { timeoutMs?: number; predicate?: (payload: GoSdkEvent) => boolean; signal?: AbortSignal }): Promise<GoSdkEvent>;
+  getEventStats?(): Record<string, number>;
+  getRecentEvents?(limit?: number): GoSdkEvent[];
   isReady(): boolean;
 }
 
+declare const __AIM_SDK_VERSION__: string;
+
 const ASSET_BASE = `${(import.meta.env.BASE_URL || '/').replace(/\/+$/, '')}/sdk`;
+// public/sdk/aim-sdk.js 不带内容哈希，会被浏览器/CDN 按静态文件长期缓存。构建时把文件哈希拼到查询串上，
+// 保证 SDK 门面升级后旧缓存自动失效（避免运行到旧版 without onAny 的 AIMWasm）。
+const SDK_ASSET_VERSION = typeof __AIM_SDK_VERSION__ === 'string' && __AIM_SDK_VERSION__ ? __AIM_SDK_VERSION__ : '2';
 
 function facade(): AIMWasmFacade | undefined {
   return (globalThis as unknown as { AIMWasm?: AIMWasmFacade }).AIMWasm;
@@ -93,7 +98,7 @@ function ensureFacade(): Promise<AIMWasmFacade> {
     script = document.querySelector<HTMLScriptElement>('script[data-aim-sdk="1"]');
     if (!script) {
       script = document.createElement('script');
-      script.src = `${ASSET_BASE}/aim-sdk.js`;
+      script.src = `${ASSET_BASE}/aim-sdk.js?v=${encodeURIComponent(SDK_ASSET_VERSION)}`;
       script.async = true;
       script.dataset.aimSdk = '1';
       document.head.appendChild(script);
@@ -115,7 +120,7 @@ function ensureFacade(): Promise<AIMWasmFacade> {
 }
 
 export function getRuntimeFailure(): string {
-  return facade()?.getRuntimeFailure() ?? '';
+  return facade()?.getRuntimeFailure?.() ?? '';
 }
 
 export function loadWasmSdk(): Promise<void> {
@@ -136,20 +141,25 @@ export function bindEventCallback(handler: (payloadJson: string) => void): () =>
   // bindHandler 只向 Go 注册一次全局回调；之后所有订阅都走 SDK 的统一事件分发器，
   // 支持精确事件、前缀事件、通配订阅、once/waitFor 与监听器异常隔离。
   sdk.bindHandler();
-  return sdk.onAny((payload) => {
+  const listener = (payload: GoSdkEvent) => {
     try {
       handler(JSON.stringify(payload));
     } catch {
       // 宿主事件处理异常不能中断 SDK 继续分发其它事件。
     }
-  });
+  };
+  // 兼容新旧门面：新版提供 onAny；旧版 aim-sdk.js（或 CDN 缓存的旧文件）只有 onEvent(fn)。
+  if (typeof sdk.onAny === 'function') return sdk.onAny(listener);
+  if (typeof sdk.onEvent === 'function') return sdk.onEvent(listener);
+  if (typeof sdk.on === 'function') return sdk.on('*', listener);
+  throw new Error('aim-sdk.js 事件接口不可用（缺少 onAny/onEvent），请强制刷新页面加载新版 SDK');
 }
 
 export function getWasmEventDiagnostics(): { stats: Record<string, number>; recent: GoSdkEvent[] } {
   const sdk = facade();
   if (!sdk) return { stats: {}, recent: [] };
   try {
-    return { stats: sdk.getEventStats(), recent: sdk.getRecentEvents(80) };
+    return { stats: sdk.getEventStats?.() ?? {}, recent: sdk.getRecentEvents?.(80) ?? [] };
   } catch {
     return { stats: {}, recent: [] };
   }
