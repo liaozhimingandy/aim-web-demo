@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
 import { ConnectionSettings } from './ConnectionSettings';
-import { IS_DEV_TEST_ENV } from '../../config';
+import { APP_NAME, IS_DEV_TEST_ENV } from '../../config';
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -22,8 +22,13 @@ export function RegisterPage() {
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2, bgcolor: 'background.default' }}>
       <Stack spacing={1.5} sx={{ width: 440, maxWidth: '100%' }}>
         <Paper elevation={0} sx={{ width: '100%', p: 4, border: '1px solid', borderColor: 'divider' }}>
-          <Typography variant="h5" style={{ fontWeight: 700 }}>创建 AIM 账号</Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.5, mb: 3 }}>注册后自动登录并同步消息</Typography>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 2 }}>
+            <Box component="img" src={`${import.meta.env.BASE_URL}favicon.png`} alt={APP_NAME} sx={{ width: 40, height: 40, borderRadius: 2 }} />
+            <Box>
+              <Typography variant="h5" style={{ fontWeight: 700 }}>创建 {APP_NAME} 账号</Typography>
+              <Typography color="text.secondary" variant="body2">注册后自动登录并同步消息</Typography>
+            </Box>
+          </Stack>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           <Box component="form" onSubmit={submit}>
             <Stack spacing={2}>

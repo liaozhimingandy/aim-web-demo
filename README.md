@@ -39,7 +39,7 @@ npm run broker   # 终端 1：Token Broker，默认 3001
 npm run dev      # 终端 2：Vite，默认 5173
 ```
 
-打开 `http://127.0.0.1:5173`，注册两个账号（例如 `aim_web_a`、`aim_web_b`），即可互发消息。
+打开 `http://127.0.0.1:5173/chat/`，注册两个账号（例如 `aim_web_a`、`aim_web_b`），即可互发消息。
 
 ## Token 直连模式
 
@@ -63,7 +63,7 @@ HTTPS 页面通常不能连接 `ws://`，需要改用 `wss://` 反向代理，�
 
 ## 在线预览与自动部署
 
-- GitHub Pages：<https://www.alsoapp.com/aim-web-demo/>（备用：<https://liaozhimingandy.github.io/aim-web-demo/>）
+- GitHub Pages：<https://www.alsoapp.com/chat/>（备用：<https://liaozhimingandy.github.io/chat/>）
 - 工作流：`.github/workflows/ci.yml`
 
 `main` 分支每次推送会自动执行 `npm ci`、Oxlint 和生产构建，构建成功后发布到 GitHub Pages；`develop` 和 PR 只做 lint/build 校验。
@@ -86,7 +86,7 @@ Pages 是静态站点，默认没有后端可连。若要在线登录，可以�
 | `VITE_AIM_BROKER_URL` | Token Broker 路径 | `/broker` |
 | `VITE_AIM_ENV` | 运行环境，`production` 时默认关闭 DevTools | `development` |
 | `VITE_AIM_ENABLE_DEVTOOLS` | 是否强制开启 DevTools | `false` |
-| `VITE_BASE_PATH` | 构建资源前缀，Pages 使用 `/aim-web-demo/` | `/` |
+| `VITE_BASE_PATH` | 构建资源前缀，Pages 使用 `/chat/` | `/chat/` |
 | `AIM_BROKER_PORT` | Broker 监听端口 | `3001` |
 | `AIM_API_URL` | AIM API 地址 | `http://127.0.0.1:10002` |
 | `AIM_ADMIN_USER` | 管理员账号 | `imAdmin` |

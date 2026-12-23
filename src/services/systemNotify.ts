@@ -15,7 +15,7 @@ export interface SystemNotificationOptions {
 function iconURL(): string {
   const base = import.meta.env.BASE_URL || '/';
   const prefix = base.endsWith('/') ? base : `${base}/`;
-  return `${prefix}favicon.svg`;
+  return `${prefix}favicon.png`;
 }
 
 export function notificationSupport(): NotificationPermission | 'unsupported' {

@@ -76,21 +76,7 @@ export function LoginPage() {
         <Paper elevation={0} sx={{ width: '100%', p: 4, borderRadius: 3, border: '1px solid', borderColor: 'divider' }}>
           <Stack spacing={2.5}>
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-              <Box
-                sx={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 2,
-                  display: 'grid',
-                  placeItems: 'center',
-                  color: '#fff',
-                  fontWeight: 700,
-                  fontSize: 20,
-                  background: (theme) => `linear-gradient(135deg, ${theme.palette.primary.light}, ${theme.palette.primary.dark})`,
-                }}
-              >
-                A
-              </Box>
+              <Box component="img" src={`${import.meta.env.BASE_URL}favicon.png`} alt={APP_NAME} sx={{ width: 44, height: 44, borderRadius: 2 }} />
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="h5" sx={{ fontWeight: 700, letterSpacing: -0.3 }}>{APP_NAME}</Typography>
                 <Typography variant="caption" color="text.secondary">

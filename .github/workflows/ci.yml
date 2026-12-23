@@ -20,9 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      VITE_BASE_PATH: ${{ github.ref == 'refs/heads/main' && '/aim-web-demo/' || '/' }}
+      VITE_BASE_PATH: /chat/
       VITE_AIM_ENV: production
-      VITE_AIM_ENABLE_DEVTOOLS: 'true'
       VITE_AIM_BROKER_URL: ${{ vars.AIM_BROKER_URL }}
       VITE_AIM_GATEWAY_URL: ${{ vars.AIM_GATEWAY_URL }}
     steps:

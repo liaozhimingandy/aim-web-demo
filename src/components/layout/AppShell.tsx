@@ -32,6 +32,7 @@ const nav = [
   { label: '设置', path: '/app/settings', icon: <SettingsOutlined /> },
 ];
 const width = 232;
+const brandIcon = `${import.meta.env.BASE_URL}favicon.png`;
 
 export function AppShell() {
   const theme = useTheme();
@@ -217,6 +218,7 @@ export function AppShell() {
   const content = (
     <>
       <Toolbar sx={{ px: 2 }}>
+        <Box component="img" src={brandIcon} alt={APP_NAME} sx={{ width: 28, height: 28, borderRadius: 1.5, mr: 1 }} />
         <Typography variant="h6" sx={{ fontWeight: 800, letterSpacing: -0.5, flexGrow: 1 }}>{APP_NAME}</Typography>
         <Tooltip title="全局搜索 (Ctrl/Cmd + K)"><IconButton onClick={() => setSearchOpen(true)}><SearchOutlined /></IconButton></Tooltip>
         <Tooltip title={`主题：${themeMode === 'light' ? '浅色' : themeMode === 'dark' ? '深色' : '跟随系统'}（点击切换）`}>
@@ -267,6 +269,7 @@ export function AppShell() {
         <AppBar position="fixed" color="inherit" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
           <Toolbar>
             <IconButton edge="start" aria-label="打开导航菜单" onClick={() => setDrawer(true)}><MenuIcon /></IconButton>
+            <Box component="img" src={brandIcon} alt={APP_NAME} sx={{ width: 26, height: 26, borderRadius: 1.5, mr: 1 }} />
             <Typography style={{ fontWeight: 700 }} sx={{ flexGrow: 1 }}>{APP_NAME}{totalUnread > 0 ? `（${totalUnread}）` : ''}</Typography>
             <IconButton aria-label="全局搜索" onClick={() => setSearchOpen(true)}><SearchOutlined /></IconButton>
           </Toolbar>
