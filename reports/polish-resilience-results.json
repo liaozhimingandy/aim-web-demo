@@ -1,0 +1,52 @@
+{
+  "results": [
+    {
+      "name": "双用户登录并准备私聊",
+      "status": "PASS",
+      "ms": 20856
+    },
+    {
+      "name": "会话切换时草稿隔离、不串会话",
+      "status": "PASS",
+      "ms": 6607
+    },
+    {
+      "name": "会话内搜索 Ctrl+F 并点击结果定位高亮",
+      "status": "PASS",
+      "ms": 7061
+    },
+    {
+      "name": "全局搜索 Ctrl+K 搜索消息并跳转定位",
+      "status": "PASS",
+      "ms": 6605
+    },
+    {
+      "name": "未读消息：会话列表角标、排序与进入会话后清零；自己发送不计未读",
+      "status": "PASS",
+      "ms": 8747
+    },
+    {
+      "name": "断网发送失败有错误与重试，恢复网络后 WS 重连成功并可重试送达",
+      "status": "PASS",
+      "ms": 15843
+    },
+    {
+      "name": "页面刷新后登录态与历史消息保留",
+      "status": "PASS",
+      "ms": 3960
+    },
+    {
+      "name": "退出登录清理运行时状态，重新登录后数据恢复",
+      "status": "PASS",
+      "ms": 10555
+    },
+    {
+      "name": "非法 Token 登录被拒绝且停留在登录页并有错误提示",
+      "status": "PASS",
+      "ms": 6735
+    }
+  ],
+  "errors": [
+    "[A] Failed to load resource: net::ERR_INTERNET_DISCONNECTED"
+  ]
+}

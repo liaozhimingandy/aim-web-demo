@@ -1,0 +1,53 @@
+{
+  "sfx": "co3c",
+  "results": [
+    {
+      "name": "双账号登录并打开单聊",
+      "status": "PASS",
+      "ms": 20762
+    },
+    {
+      "name": "有效 token 刷新页面保持登录并自动重连",
+      "status": "PASS",
+      "ms": 4879
+    },
+    {
+      "name": "当前会话在会话列表以主题色背景高亮",
+      "status": "PASS",
+      "ms": 556
+    },
+    {
+      "name": "message-event-latency-ms",
+      "status": "INFO",
+      "elapsed": 1380
+    },
+    {
+      "name": "收到消息时事件回调实时更新聊天气泡与会话预览（无刷新）",
+      "status": "PASS",
+      "ms": 1385
+    },
+    {
+      "name": "离开聊天页后新消息事件更新会话预览与未读角标",
+      "status": "PASS",
+      "ms": 6335
+    },
+    {
+      "name": "刷新时接口暂时不可用不清登录态，恢复后自动重连",
+      "status": "PASS",
+      "ms": 7480
+    },
+    {
+      "name": "无效 token 恢复会话时自动清理并回登录页",
+      "status": "PASS",
+      "ms": 3291
+    },
+    {
+      "name": "越界 token 本地过期直接清理",
+      "status": "PASS",
+      "ms": 3416
+    }
+  ],
+  "pageErrors": [
+    "[A] CONSOLE: Failed to load resource: net::ERR_FAILED"
+  ]
+}

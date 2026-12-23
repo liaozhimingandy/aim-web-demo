@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+import fs from 'fs';
+const token = fs.readFileSync('reports/u1.token.txt','utf8').trim();
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await ctx.newPage();
+await page.goto('http://localhost:5173/login', { waitUntil: 'networkidle' });
+await page.getByRole('button', { name: '直接填 Token' }).click();
+await page.getByLabel('用户 Token').fill(token);
+await page.getByRole('button', { name: '用 Token 进入' }).click();
+await page.waitForURL(/\/app\/conversations/, { timeout: 30000 }); await page.waitForTimeout(2000);
+const cid='si_u_demo2_20261217_u_demo_20261217';
+await page.goto(`http://localhost:5173/app/conversations?c=${cid}&peer=u_demo2_20261217`, { waitUntil: 'networkidle' }); await page.waitForTimeout(2500);
+console.log('textareas', await page.locator('textarea').count(), 'contenteditable', await page.locator('[contenteditable="true"]').count(), 'textboxes', await page.getByRole('textbox').count());
+console.log('textboxes info', await page.getByRole('textbox').evaluateAll(els => els.map(e => ({tag:e.tagName, ph:e.getAttribute('placeholder'), cls:e.className}))));
+await browser.close();

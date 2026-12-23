@@ -1,0 +1,47 @@
+{
+  "results": [
+    {
+      "name": "token 登录",
+      "status": "PASS"
+    },
+    {
+      "name": "会话右键置顶/取消置顶",
+      "status": "PASS"
+    },
+    {
+      "name": "Emoji 面板并发送带表情消息",
+      "status": "PASS"
+    },
+    {
+      "name": "消息右键回复并发送",
+      "status": "PASS"
+    },
+    {
+      "name": "会话内搜索 Ctrl+F",
+      "status": "PASS"
+    },
+    {
+      "name": "全局搜索 Ctrl+K",
+      "status": "PASS"
+    },
+    {
+      "name": "联系人备注保存",
+      "status": "PASS"
+    },
+    {
+      "name": "个人设置切换深色模式",
+      "status": "PASS"
+    },
+    {
+      "name": "群组资料编辑保存与进入群聊",
+      "status": "PASS"
+    },
+    {
+      "name": "移动端视口检查",
+      "status": "PASS"
+    }
+  ],
+  "errors": [
+    "[aim-db-bridge] setAppSDKVersion failed Error: setAppSDKVersion: version is empty\n    at http://localhost:5173/sdk/aim-db-bridge.js:1782:29\n    at http://localhost:5173/sdk/aim-db-bridge.js:289:39"
+  ]
+}

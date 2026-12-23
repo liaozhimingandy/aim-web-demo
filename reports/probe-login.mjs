@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+await p.goto('http://127.0.0.1:5173/login', { waitUntil: 'domcontentloaded' });
+await p.waitForTimeout(3000);
+await p.screenshot({ path: 'reports/screenshots/login-probe.png' });
+const buttons = await p.locator('button').allTextContents();
+const labels = await p.locator('label').allTextContents();
+const inputs = await p.locator('input').evaluateAll((els) => els.map((e) => ({ type: e.type, name: e.name, ph: e.placeholder, aria: e.getAttribute('aria-label') })));
+console.log('URL', p.url());
+console.log('BUTTONS', JSON.stringify(buttons));
+console.log('LABELS', JSON.stringify(labels));
+console.log('INPUTS', JSON.stringify(inputs));
+await browser.close();

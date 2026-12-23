@@ -1,0 +1,79 @@
+{
+  "results": [
+    {
+      "name": "A/B 双用户登录并进入同一私聊",
+      "status": "PASS",
+      "ms": 20730
+    },
+    {
+      "name": "好友备注在会话列表、聊天顶部、通讯录、资料卡、聊天详情一致显示",
+      "status": "PASS",
+      "ms": 14359
+    },
+    {
+      "name": "Emoji 光标插入位置正确且发送后双端收到",
+      "status": "PASS",
+      "ms": 3184
+    },
+    {
+      "name": "连续发送消息顺序正确且 B 收到",
+      "status": "PASS",
+      "ms": 6426
+    },
+    {
+      "name": "引用回复双端同步，点击引用卡片可定位并高亮原消息",
+      "status": "PASS",
+      "ms": 8014
+    },
+    {
+      "name": "复制消息写入剪贴板并提示",
+      "status": "PASS",
+      "ms": 1627
+    },
+    {
+      "name": "发送图片：上传、双端展示、预览缩放与关闭",
+      "status": "PASS",
+      "ms": 5192
+    },
+    {
+      "name": "准备真实 WebM 视频测试素材",
+      "status": "PASS",
+      "ms": 1605
+    },
+    {
+      "name": "发送视频：上传、双端可播放、切换页面后释放媒体资源",
+      "status": "PASS",
+      "ms": 7703
+    },
+    {
+      "name": "发送普通文件：B 收到并真实下载，校验内容与下载状态",
+      "status": "PASS",
+      "ms": 5551
+    },
+    {
+      "name": "录制并发送语音消息：双端展示且 B 可播放",
+      "status": "PASS",
+      "ms": 7605
+    },
+    {
+      "name": "服务端撤回有二次确认、双端实时更新为已撤回",
+      "status": "PASS",
+      "ms": 5935
+    },
+    {
+      "name": "仅本地删除有二次确认，仅 A 本地消失、B 保留",
+      "status": "PASS",
+      "ms": 8406
+    },
+    {
+      "name": "危险操作：删除会话先弹确认，取消后会话保留",
+      "status": "PASS",
+      "ms": 8179
+    }
+  ],
+  "errors": [
+    "[B] Access to XMLHttpRequest at 'http://127.0.0.1:10005/aim/aim/direct/20261216/u_demo_20261217/cebe512351dc4902b8b24c957d8ccfb2.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=root%2F20261216%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261216T203403Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&response-content-disposition=attachment%3B%20filename%2A%3DUTF-8%27%271797453241769_polish-file-7hz3.txt&response-content-type=text%2Fplain&x-id=GetObject&X-Amz-Signature=50a379dd75b4a505e7a1995ddf2633fa6a20c3ed62e0beef997de473438494c2' (redirected from 'http://127.0.0.1:10002/object/u_demo_20261217/1797453241769_polish-file-7hz3.txt') from origin 'http://localhost:5173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
+    "[B] Failed to load resource: net::ERR_FAILED",
+    "[B] Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ]
+}

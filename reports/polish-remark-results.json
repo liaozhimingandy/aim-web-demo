@@ -1,0 +1,17 @@
+{
+  "results": [
+    {
+      "name": "A 修改 B 的好友备注",
+      "status": "PASS"
+    },
+    {
+      "name": "新备注同步到会话列表、聊天顶部与聊天详情",
+      "status": "PASS"
+    },
+    {
+      "name": "新备注同步到好友资料卡",
+      "status": "PASS"
+    }
+  ],
+  "consoleErrors": []
+}

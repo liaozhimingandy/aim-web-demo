@@ -1,0 +1,27 @@
+{
+  "results": [
+    {
+      "name": "登录并打开与测试好友的会话",
+      "status": "PASS"
+    },
+    {
+      "name": "上传图片消息并预览",
+      "status": "PASS"
+    },
+    {
+      "name": "会话免打扰切换",
+      "status": "PASS"
+    },
+    {
+      "name": "群成员设为管理员/取消管理员",
+      "status": "PASS"
+    },
+    {
+      "name": "双端实时消息收发",
+      "status": "PASS"
+    }
+  ],
+  "errors": [
+    "[aim-db-bridge] setAppSDKVersion failed Error: setAppSDKVersion: version is empty\n    at http://localhost:5173/sdk/aim-db-bridge.js:1782:29\n    at http://localhost:5173/sdk/aim-db-bridge.js:289:39"
+  ]
+}

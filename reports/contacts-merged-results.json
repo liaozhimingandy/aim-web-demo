@@ -1,0 +1,62 @@
+{
+  "passed": 11,
+  "total": 11,
+  "results": [
+    {
+      "name": "登录测试账号",
+      "status": "PASS",
+      "ms": 5291
+    },
+    {
+      "name": "侧边栏只剩一个「通讯录」入口（好友/群组已合并）",
+      "status": "PASS",
+      "ms": 292
+    },
+    {
+      "name": "通讯录为三列布局：列表列 + 右侧资料列",
+      "status": "PASS",
+      "ms": 1972
+    },
+    {
+      "name": "群组 / 好友分组可展开收起",
+      "status": "PASS",
+      "ms": 583
+    },
+    {
+      "name": "选中群组：最右列显示群组资料且列表项主题色高亮",
+      "status": "PASS",
+      "ms": 436
+    },
+    {
+      "name": "切换选中好友：资料列切换为好友资料，高亮从群组迁移到好友",
+      "status": "PASS",
+      "ms": 927
+    },
+    {
+      "name": "旧路由 /app/groups 自动跳转到 /app/contacts",
+      "status": "PASS",
+      "ms": 3260
+    },
+    {
+      "name": "深链 ?friend=<id> 自动选中并高亮（全局搜索跳转兼容）",
+      "status": "PASS",
+      "ms": 2577
+    },
+    {
+      "name": "刷新后保持选中（URL 驱动）",
+      "status": "PASS",
+      "ms": 2192
+    },
+    {
+      "name": "移动端单列：列表占满，选中后显示资料并可返回",
+      "status": "PASS",
+      "ms": 5517
+    },
+    {
+      "name": "页面无运行时异常",
+      "status": "PASS",
+      "ms": 0
+    }
+  ],
+  "pageErrors": []
+}

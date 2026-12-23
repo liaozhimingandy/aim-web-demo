@@ -1,0 +1,41 @@
+{
+  "at": "2026-12-18T07:42:17.044Z",
+  "groupID": "2238861841",
+  "groupName": "测试好友-备注、临时用户C-ojkyn",
+  "tempC": {
+    "userID": "u_c_ojkyn",
+    "nickname": "临时用户C-ojkyn",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJVc2VySUQiOiJ1X2Nfb2preW4iLCJQbGF0Zm9ybUlEIjo1LCJleHAiOjE4MDUzNTU3MDgsImlhdCI6MTc5NzU3OTcwM30.ytyX-004zUkkU3gpn2Rmrf8xLdelPkDo3SqJzM8kBWo"
+  },
+  "tempD": {
+    "userID": "u_d_ojkyn",
+    "nickname": "临时用户D-ojkyn"
+  },
+  "results": [
+    {
+      "name": "登录并打开微信风格「发起群聊」弹窗，好友列表展示备注与用户 ID",
+      "status": "PASS"
+    },
+    {
+      "name": "好友列表支持关键词筛选、多选与取消，已选成员显示为可移除标签",
+      "status": "PASS"
+    },
+    {
+      "name": "输入用户 ID 搜索可找到非好友并加入多选，自己与不存在用户有明确提示",
+      "status": "PASS"
+    },
+    {
+      "name": "留空群名自动按已选成员昵称生成，创建群聊并进入会话，成员包含所选好友与搜索用户",
+      "status": "PASS"
+    },
+    {
+      "name": "邀请成员弹窗复用好友/用户ID选择器：排除已在群成员，搜索新用户ID多选邀请成功",
+      "status": "PASS"
+    },
+    {
+      "name": "移动端发起群聊弹窗全屏适配且好友多选可用",
+      "status": "PASS"
+    }
+  ],
+  "pageErrors": []
+}

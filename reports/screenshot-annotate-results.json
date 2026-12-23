@@ -1,0 +1,118 @@
+{
+  "results": [
+    {
+      "name": "登录并打开单聊会话",
+      "status": "PASS",
+      "ms": 25928
+    },
+    {
+      "name": "page-capture",
+      "status": "INFO",
+      "pageSize": {
+        "width": 1440,
+        "height": 900
+      },
+      "getDisplayMediaCalled": false
+    },
+    {
+      "name": "editor-canvas",
+      "status": "INFO",
+      "selection": {
+        "x": 345.59375,
+        "y": 236.046875,
+        "width": 777.59375,
+        "height": 435.390625
+      },
+      "canvas": {
+        "x": 270,
+        "y": 192.171875,
+        "width": 900,
+        "height": 504
+      }
+    },
+    {
+      "name": "点击截图直接冻结当前页面，不弹浏览器共享选择器",
+      "status": "PASS",
+      "ms": 2323
+    },
+    {
+      "name": "annotation-pixels",
+      "status": "INFO",
+      "beforeStats": {
+        "width": 900,
+        "height": 504,
+        "counts": {}
+      },
+      "afterStats": {
+        "width": 900,
+        "height": 504,
+        "counts": {
+          "red": 5240,
+          "green": 5385,
+          "blue": 1542,
+          "orange": 939
+        }
+      },
+      "deltas": {
+        "red": 5240,
+        "green": 5385,
+        "blue": 1542,
+        "orange": 939
+      }
+    },
+    {
+      "name": "矩形、椭圆、箭头、画笔、文字标注及颜色/线宽切换",
+      "status": "PASS",
+      "ms": 3649
+    },
+    {
+      "name": "screenshot-annotate-send",
+      "status": "INFO",
+      "beforeCount": 0,
+      "afterCount": 1,
+      "imgSize": {
+        "naturalWidth": 900,
+        "naturalHeight": 504,
+        "src": "http://127.0.0.1:10002/object/u_demo_20261217/1797593692719_screenshot-20261218-193452.png"
+      },
+      "getDisplayMediaCalled": false
+    },
+    {
+      "name": "清空/撤销按钮状态正确，清空与撤销后可继续标注并导出为真实图片消息",
+      "status": "PASS",
+      "ms": 3201
+    },
+    {
+      "name": "copy-save-close-return-chat",
+      "status": "INFO",
+      "copied": [
+        {
+          "types": [
+            "image/png"
+          ],
+          "size": 52167,
+          "mime": "image/png"
+        },
+        {
+          "types": [
+            "image/png"
+          ],
+          "size": 51816,
+          "mime": "image/png"
+        }
+      ],
+      "filename": "screenshot-20261218-193501.png"
+    },
+    {
+      "name": "复制、保存与 Ctrl+C 完成后自动关闭截图层并回到原聊天操作",
+      "status": "PASS",
+      "ms": 12053
+    },
+    {
+      "name": "页面无运行时异常",
+      "status": "PASS",
+      "ms": 0
+    }
+  ],
+  "pageErrors": []
+}

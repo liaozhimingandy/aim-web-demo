@@ -1,0 +1,42 @@
+{
+  "results": [
+    {
+      "name": "多标签页：同浏览器新开标签页恢复登录态，状态符合单会话/多连接策略",
+      "status": "PASS",
+      "detail": "mode=concurrent 两个标签页同时在线",
+      "ms": 16508
+    },
+    {
+      "name": "多标签页并发：B 连续发送 3 条消息，两个标签页各只显示一次且顺序一致，无重复投递",
+      "status": "PASS",
+      "detail": "concurrent，每页各出现 1 次且顺序 A→B→C",
+      "ms": 26056
+    },
+    {
+      "name": "多标签页发送：tab1 发送消息，B 只收到一次，tab2 不重复渲染",
+      "status": "PASS",
+      "detail": "",
+      "ms": 10009
+    },
+    {
+      "name": "Token 失效（本地缓存无效 Token）：刷新进入应用时自动清理会话并回登录页显示错误原因",
+      "status": "PASS",
+      "detail": "提示：登录态已失效或 Token 无效（TokenMalformedError），请重新登录 / 登录态已失效或 Token 无效（TokenMalformedErr",
+      "ms": 5108
+    },
+    {
+      "name": "损坏的本地会话数据：自动清理并回到登录页，不白屏",
+      "status": "PASS",
+      "detail": "",
+      "ms": 4692
+    },
+    {
+      "name": "退出登录后另一标签页不会继续保留旧账号状态（storage 同步检查）",
+      "status": "PASS",
+      "detail": "其他标签页通过 storage 事件同步退出并回到登录页",
+      "ms": 5450
+    }
+  ],
+  "logs": [],
+  "mode": "concurrent"
+}

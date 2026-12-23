@@ -1,0 +1,60 @@
+{
+  "time": "2026-12-16T20:54:47.540Z",
+  "results": [
+    {
+      "name": "双用户登录",
+      "status": "PASS",
+      "ms": 11757
+    },
+    {
+      "name": "设置：关闭 Enter 发送后 Enter 换行、Ctrl+Enter 发送，通知预览开关可持久化并恢复",
+      "status": "PASS",
+      "ms": 23428
+    },
+    {
+      "name": "消息详情使用用户友好字段，不暴露内部 ID/协议字段",
+      "status": "PASS",
+      "ms": 6574
+    },
+    {
+      "name": "复制消息、多选全选与复制所选有结果反馈",
+      "status": "PASS",
+      "ms": 2674
+    },
+    {
+      "name": "会话菜单：查看资料与搜索聊天记录入口可用；会话搜索空状态可清空",
+      "status": "PASS",
+      "ms": 8781
+    },
+    {
+      "name": "真实未读流程：进入含未读会话显示“以下为未读消息”分界线，已读同步后再次进入消失",
+      "status": "PASS",
+      "ms": 21037
+    },
+    {
+      "name": "Emoji 面板：收藏持久化、点击外部关闭、Escape 关闭",
+      "status": "PASS",
+      "ms": 2126
+    },
+    {
+      "name": "全局搜索：结果高亮、清空按钮与无结果状态",
+      "status": "PASS",
+      "ms": 1800
+    },
+    {
+      "name": "通讯录本地字母分组支持折叠与展开，空分组提示正确",
+      "status": "PASS",
+      "ms": 3329
+    },
+    {
+      "name": "群聊 @：通过成员选择器插入真实 AT_TEXT，B 收到并显示“@了你”标记",
+      "status": "PASS",
+      "ms": 12879
+    }
+  ],
+  "pageErrors": [
+    "[A] CONSOLE: [aim-db-bridge] setAppSDKVersion failed Error: setAppSDKVersion: version is empty\n    at http://localhost:5173/sdk/aim-db-bridge.js:1784:29\n    at http://localhost:5173/sdk/aim-db-bridge.js:291:39",
+    "[B] CONSOLE: [aim-db-bridge] setAppSDKVersion failed Error: setAppSDKVersion: version is empty\n    at http://localhost:5173/sdk/aim-db-bridge.js:1784:29\n    at http://localhost:5173/sdk/aim-db-bridge.js:291:39"
+  ],
+  "groupID": "1318777095"
+}

@@ -1,0 +1,21 @@
+import { chromium } from 'playwright';
+import fs from 'fs';
+const token = fs.readFileSync('reports/u1.token.txt','utf8').trim();
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await ctx.newPage();
+await page.goto('http://localhost:5173/login', { waitUntil: 'networkidle' });
+await page.getByRole('button', { name: '直接填 Token' }).click();
+await page.getByLabel('用户 Token').fill(token);
+await page.getByRole('button', { name: '用 Token 进入' }).click();
+await page.waitForURL(/\/app\/conversations/, { timeout: 30000 }); await page.waitForTimeout(2500);
+const cid = 'si_u_demo2_20261217_u_demo_20261217';
+await page.goto(`http://localhost:5173/app/conversations?c=${cid}&peer=u_demo2_20261217`, { waitUntil: 'networkidle' }); await page.waitForTimeout(2500);
+const conv = page.getByText('测试好友', { exact: true }).last(); console.log('conv count', await page.getByText('测试好友', { exact: true }).count());
+console.log('conv html', (await conv.evaluate(el => { let p=el; for(let i=0;i<6 && p.parentElement;i++) p=p.parentElement; return p.outerHTML.slice(0,1200); })));
+await page.goto('http://localhost:5173/app/contacts', { waitUntil: 'networkidle' }); await page.waitForTimeout(2500);
+const f = page.getByText('测试好友', { exact: true }).last(); console.log('friend count', await page.getByText('测试好友', { exact: true }).count(), 'visible', await f.isVisible());
+console.log('friend html', (await f.evaluate(el => { let p=el; for(let i=0;i<5 && p.parentElement;i++) p=p.parentElement; return p.outerHTML.slice(0,1000); })));
+try { await f.click({ timeout: 5000 }); console.log('clicked plain'); } catch(e) { console.log('click plain fail', e.message.split('\n')[0]); }
+console.log('dialog?', await page.getByText('好友资料').count());
+await browser.close();

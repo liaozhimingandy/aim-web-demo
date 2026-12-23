@@ -1,0 +1,38 @@
+import { chromium } from 'playwright';
+import fs from 'fs';
+const token = fs.readFileSync('reports/u1.token.txt','utf8').trim();
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read','clipboard-write'] });
+const page = await ctx.newPage();
+page.on('pageerror', e => console.log('PAGEERR', e.message));
+page.on('console', m => { if(m.type()==='error') console.log('ERR', m.text().slice(0,400)); });
+await page.goto('http://localhost:5173/login', { waitUntil: 'networkidle' });
+await page.getByRole('button', { name: '直接填 Token' }).click();
+await page.getByLabel('用户 Token').fill(token);
+await page.getByRole('button', { name: '用 Token 进入' }).click();
+await page.waitForURL(/\/app\/conversations/, { timeout: 30000 }); await page.waitForTimeout(2000);
+const cid='si_u_demo2_20261217_u_demo_20261217';
+await page.goto(`http://localhost:5173/app/conversations?c=${cid}&peer=u_demo2_20261217`, { waitUntil: 'networkidle' }); await page.waitForTimeout(2500);
+const item = page.locator('.MuiListItemButton-root').filter({ hasText: '测试好友' }).first();
+await item.click({ button: 'right' });
+await page.getByRole('menu').waitFor();
+console.log('menu', await page.getByRole('menuitem').allInnerTexts());
+if (await page.getByRole('menuitem', { name: '取消置顶' }).isVisible().catch(() => false)) {
+  await page.getByRole('menuitem', { name: '取消置顶' }).click(); await page.waitForTimeout(1500); await item.click({ button: 'right' });
+}
+await page.getByRole('menuitem', { name: /置顶会话/ }).click(); await page.waitForTimeout(1800);
+console.log('alerts after pin', await page.locator('.MuiAlert-message').allInnerTexts());
+await item.click({ button: 'right' });
+console.log('menu after pin', await page.getByRole('menuitem').allInnerTexts());
+await page.keyboard.press('Escape');
+await page.waitForTimeout(300);
+console.log('textarea before emoji btn', await page.locator('textarea').count());
+await page.getByRole('button', { name: '表情与贴纸' }).click();
+await page.getByTestId('emoji-picker').waitFor();
+console.log('textarea after open picker', await page.locator('textarea').count());
+await page.getByTestId('emoji-picker').getByRole('button', { name: '😀' }).click();
+await page.waitForTimeout(500);
+console.log('textarea after emoji', await page.locator('textarea').count(), 'url', page.url());
+console.log('body', (await page.locator('body').innerText()).slice(-400));
+await page.screenshot({ path: 'reports/screenshots/debug-emoji3.png' });
+await browser.close();

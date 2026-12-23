@@ -1,0 +1,168 @@
+{
+  "results": [
+    {
+      "name": "双账号登录并准备单聊会话",
+      "status": "PASS",
+      "ms": 13851
+    },
+    {
+      "name": "media-metadata",
+      "status": "INFO",
+      "media": [
+        {
+          "url": "/sounds/message.wav",
+          "status": 200,
+          "bytes": 80044,
+          "expected": 80044,
+          "header": "RIFF/WAVE",
+          "duration": 0.907029,
+          "type": "audio/wav"
+        },
+        {
+          "url": "/sounds/live.wav",
+          "status": 200,
+          "bytes": 190044,
+          "expected": 190044,
+          "header": "RIFF/WAVE",
+          "duration": 4.30839,
+          "type": "audio/wav"
+        }
+      ]
+    },
+    {
+      "name": "移动端 message.wav / live.wav 已部署到 Web 且可被浏览器解码",
+      "status": "PASS",
+      "ms": 23
+    },
+    {
+      "name": "sound-settings-state",
+      "status": "INFO",
+      "state": {
+        "unlocked": true,
+        "ringingCallID": "",
+        "pendingMessage": false,
+        "pendingRingCallID": "",
+        "lastPlayed": {
+          "kind": "live",
+          "at": 1797581213449,
+          "loop": false
+        },
+        "lastError": "",
+        "messageSrc": "http://127.0.0.1:5173/sounds/message.wav",
+        "liveSrc": "http://127.0.0.1:5173/sounds/live.wav",
+        "messagePaused": false,
+        "livePaused": false,
+        "messageCurrentTime": 0.907029,
+        "liveCurrentTime": 0.229461,
+        "messageDuration": 0.907029,
+        "liveDuration": 4.30839
+      }
+    },
+    {
+      "name": "设置页显示提示音开关与试听；真实音频在用户手势后成功播放且时间推进",
+      "status": "PASS",
+      "ms": 4230
+    },
+    {
+      "name": "message-notification",
+      "status": "INFO",
+      "targetTitle": "测试好友-备注",
+      "sound": {
+        "unlocked": true,
+        "ringingCallID": "",
+        "pendingMessage": false,
+        "pendingRingCallID": "",
+        "lastPlayed": {
+          "kind": "message",
+          "at": 1797581215029,
+          "loop": false
+        },
+        "lastError": "",
+        "messageSrc": "http://127.0.0.1:5173/sounds/message.wav",
+        "liveSrc": "http://127.0.0.1:5173/sounds/live.wav",
+        "messagePaused": false,
+        "livePaused": false,
+        "messageCurrentTime": 0,
+        "liveCurrentTime": 1.533623,
+        "messageDuration": 0.907029,
+        "liveDuration": 4.30839
+      }
+    },
+    {
+      "name": "后台收到真实消息：事件回调触发 message.wav 与系统通知，点击通知跳转会话",
+      "status": "PASS",
+      "ms": 1926
+    },
+    {
+      "name": "call-ringtone",
+      "status": "INFO",
+      "during": {
+        "unlocked": true,
+        "ringingCallID": "e2e_call_pfh7q",
+        "pendingMessage": false,
+        "pendingRingCallID": "",
+        "lastPlayed": {
+          "kind": "live",
+          "at": 1797581217427,
+          "loop": true
+        },
+        "lastError": "",
+        "messageSrc": "http://127.0.0.1:5173/sounds/message.wav",
+        "liveSrc": "http://127.0.0.1:5173/sounds/live.wav",
+        "messagePaused": true,
+        "livePaused": false,
+        "messageCurrentTime": 0.907029,
+        "liveCurrentTime": 0.552915,
+        "messageDuration": 0.907029,
+        "liveDuration": 4.30839
+      },
+      "after": {
+        "unlocked": true,
+        "ringingCallID": "",
+        "pendingMessage": false,
+        "pendingRingCallID": "",
+        "lastPlayed": {
+          "kind": "live",
+          "at": 1797581217427,
+          "loop": true
+        },
+        "lastError": "",
+        "messageSrc": "http://127.0.0.1:5173/sounds/message.wav",
+        "liveSrc": "http://127.0.0.1:5173/sounds/live.wav",
+        "messagePaused": true,
+        "livePaused": true,
+        "messageCurrentTime": 0.907029,
+        "liveCurrentTime": 0,
+        "messageDuration": 0.907029,
+        "liveDuration": 4.30839
+      }
+    },
+    {
+      "name": "来电事件回调：live.wav 循环振铃 + 后台语音来电通知，来电取消后停止铃声",
+      "status": "PASS",
+      "ms": 3895
+    },
+    {
+      "name": "screenshot-message",
+      "status": "INFO",
+      "beforeCount": 17,
+      "afterCount": 18,
+      "previewSize": {
+        "width": 599,
+        "height": 320
+      },
+      "trackState": "ended"
+    },
+    {
+      "name": "聊天输入框旁截图按钮：框选、预览、发送为真实图片消息",
+      "status": "PASS",
+      "ms": 9378
+    },
+    {
+      "name": "页面无运行时异常",
+      "status": "PASS",
+      "ms": 0
+    }
+  ],
+  "pageErrors": []
+}
