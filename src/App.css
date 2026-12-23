@@ -1,7 +1,0 @@
-html, body, #root { margin: 0; padding: 0; width: 100%; min-height: 100%; }
-body { overflow-x: hidden; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-* { box-sizing: border-box; }
-button, a, input, textarea { -webkit-tap-highlight-color: transparent; }
-::-webkit-scrollbar { width: 7px; height: 7px; }
-::-webkit-scrollbar-thumb { background: rgba(128,128,128,.32); border-radius: 99px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(128,128,128,.5); }

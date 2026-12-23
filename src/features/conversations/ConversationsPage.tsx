@@ -6,18 +6,14 @@ import {
 } from '@mui/material';
 import {
   AddComment, Search, Refresh, PushPinOutlined, NotificationsOffOutlined, DoneAllOutlined, DeleteOutlined, DeleteSweepOutlined,
-  MoreVertOutlined, PhoneOutlined, VideocamOutlined, ChatBubbleOutlined, InfoOutlined, SearchOutlined,
+  MoreVertOutlined, InfoOutlined, SearchOutlined,
 } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
 import { aimClient } from '../../services/aim/client';
 import { decodeMessageText } from '../../services/aim-client/protocol';
 import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
-import { IS_DEV_TEST_ENV } from '../../config';
 import { ChatPanel } from '../chat/ChatPanel';
-import { useCall } from '../calls/CallProvider';
-import { CallType } from '../../services/rtc/client';
-import { rtcEvents } from '../../services/rtc/events';
 import { directConversationID, groupConversationID, conversationPeer } from '../../utils/conversation';
 import { conversationPreview } from '../../utils/messagePreview';
 import { shortTime } from '../../utils/format';
@@ -132,10 +128,8 @@ export function ConversationsPage() {
     const offConnection = aimClient.subscribeEvents('connection', (state) => {
       if (state === 'connected') scheduleConversations(150);
     });
-    // 通话结束事件回调：刷新会话列表里的通话记录/最新消息预览
-    const offRtcCall = rtcEvents.on('callEnded', () => scheduleConversations(200));
     return () => {
-      offMessage(); offConversation(); offFriend(); offGroup(); offSync(); offConnection(); offRtcCall();
+      offMessage(); offConversation(); offFriend(); offGroup(); offSync(); offConnection();
       if (convInvalidateRef.current) { window.clearTimeout(convInvalidateRef.current); convInvalidateRef.current = null; }
       if (strangerInvalidateRef.current) { window.clearTimeout(strangerInvalidateRef.current); strangerInvalidateRef.current = null; }
     };
@@ -382,12 +376,6 @@ export function ConversationsPage() {
             )}
           </List>
         )}
-        {IS_DEV_TEST_ENV && (
-          <>
-            <Divider />
-            <Typography variant="caption" color="text.secondary" sx={{ p: 1.5 }}>Gateway {aimClient.getConnectionState() === 'connected' ? '已连接' : '未连接'} · 会话事件实时同步（断线重连后自动校准）</Typography>
-          </>
-        )}
       </Box>
       {showChat ? (
         <Box sx={{ flex: '1 1 auto', minWidth: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
@@ -452,7 +440,6 @@ function ConversationDetail({ conversation, onPatch, onMarkRead, onClear, onDele
   const groupID = isGroup ? conversation.conversationID.slice(3) : '';
   const qc = useQueryClient();
   const me = useAuthStore((s) => s.user)!;
-  const callApi = useCall();
   const otherID = isGroup ? '' : conversationPeer(conversation.conversationID, me.userID);
   const userQuery = useQuery({ queryKey: ['user-detail', otherID], queryFn: () => aimClient.getUsersInfo([otherID]), enabled: !isGroup && Boolean(otherID) });
   const groupQuery = useQuery({ queryKey: ['group-detail', groupID], queryFn: () => aimClient.getGroupsInfo([groupID]), enabled: isGroup });
@@ -474,7 +461,6 @@ function ConversationDetail({ conversation, onPatch, onMarkRead, onClear, onDele
   const members = membersQuery.data ?? [];
   const name = isGroup ? (group?.groupName || conversation.displayName || groupID) : (conversation.displayName || user?.nickname || otherID);
   const avatar = isGroup ? group?.faceURL : (user?.faceURL || conversation.faceURL);
-  const callBusy = Boolean(callApi.call);
 
   return (
     <Box sx={{ p: 2, width: '100%' }}>
@@ -489,13 +475,6 @@ function ConversationDetail({ conversation, onPatch, onMarkRead, onClear, onDele
         {!isGroup && user && <Typography variant="caption" color="text.secondary">昵称：{user.nickname || '(未设置)'}</Typography>}
         {isGroup && group && <Typography variant="caption" color="text.secondary">{group.memberCount || members.length} 名成员 · 群主 {group.ownerUserID}</Typography>}
       </Stack>
-      {!isGroup && (
-        <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
-          <Button fullWidth variant="outlined" startIcon={<ChatBubbleOutlined />} disabled={!otherID} onClick={() => { onClose(); }}>当前聊天</Button>
-          <Button fullWidth variant="outlined" startIcon={<PhoneOutlined />} disabled={!otherID || callBusy} onClick={() => otherID && void callApi.startCall(otherID, CallType.Audio)}>语音</Button>
-          <Button fullWidth variant="outlined" startIcon={<VideocamOutlined />} disabled={!otherID || callBusy} onClick={() => otherID && void callApi.startCall(otherID, CallType.Video)}>视频</Button>
-        </Stack>
-      )}
       {isGroup && (
         <Box sx={{ mb: 2 }}>
           <Typography variant="subtitle2" sx={{ mb: 0.5 }}>群公告</Typography>

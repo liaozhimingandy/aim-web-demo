@@ -6,13 +6,11 @@ import {
 } from '@mui/material';
 import {
   ArrowBack, BlockOutlined, ChatBubbleOutlined, Close, DeleteForeverOutlined, DeleteOutlined, EditOutlined, Logout,
-  PersonAddOutlined, PersonRemoveOutlined, PhoneOutlined, PushPin, PushPinOutlined, Search, ShieldOutlined,
-  Star, StarBorder, SwapHorizOutlined, VideocamOutlined,
+  PersonAddOutlined, PersonRemoveOutlined, PushPin, PushPinOutlined, Search, ShieldOutlined,
+  Star, StarBorder, SwapHorizOutlined,
 } from '@mui/icons-material';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
-import { useCall } from '../calls/CallProvider';
-import { CallType } from '../../services/rtc/client';
 import { loadFriendMeta, saveFriendMeta, type FriendMeta } from '../../utils/friendMeta';
 import { MemberPicker, type PickerUser } from '../groups/MemberPicker';
 import type { Friend, GroupMember } from '../../types/aim';
@@ -28,13 +26,12 @@ interface Props {
   compact?: boolean;
   onBack: () => void;
   onOpenChat: (target: { type: 'friend' | 'group'; id: string }) => void;
-  onOpenProfile: () => void;
   onDeleted: () => void;
 }
 
-export function ContactDetail({ selection, compact, onBack, onOpenChat, onOpenProfile, onDeleted }: Props) {
+export function ContactDetail({ selection, compact, onBack, onOpenChat, onDeleted }: Props) {
   if (selection.type === 'self') {
-    return <SelfDetail compact={compact} onBack={onBack} onOpenProfile={onOpenProfile} />;
+    return <SelfDetail compact={compact} onBack={onBack} />;
   }
   if (selection.type === 'group') {
     return <GroupDetail groupID={selection.id} compact={compact} onBack={onBack} onOpenChat={onOpenChat} onDeleted={onDeleted} />;
@@ -55,7 +52,7 @@ function DetailHeader({ title, compact, onBack, children }: { title: string; com
   );
 }
 
-function SelfDetail({ compact, onBack, onOpenProfile }: { compact?: boolean; onBack: () => void; onOpenProfile: () => void }) {
+function SelfDetail({ compact, onBack }: { compact?: boolean; onBack: () => void }) {
   const me = useAuthStore((s) => s.user)!;
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
@@ -70,8 +67,7 @@ function SelfDetail({ compact, onBack, onOpenProfile }: { compact?: boolean; onB
           </Box>
         </Stack>
         <Divider sx={{ my: 2.5 }} />
-        <Typography variant="body2" color="text.secondary">这里展示的是你自己的通讯录身份。修改昵称、头像等资料请前往个人资料页。</Typography>
-        <Button sx={{ mt: 2 }} variant="contained" startIcon={<EditOutlined />} onClick={onOpenProfile}>编辑个人资料</Button>
+        <Typography variant="body2" color="text.secondary">这里展示的是你自己的通讯录身份。</Typography>
         </Box>
       </Box>
     </Box>
@@ -87,7 +83,6 @@ function FriendDetail({ friendUserID, compact, onBack, onOpenChat, onDeleted }: 
 }) {
   const me = useAuthStore((s) => s.user)!;
   const qc = useQueryClient();
-  const callApi = useCall();
   const friends = useQuery({ queryKey: ['friends'], queryFn: () => aimClient.getFriends() });
   const friend: Friend | undefined = (friends.data ?? []).find((f) => f.friendUserID === friendUserID);
   const [metaMap, setMetaMap] = useState<Record<string, FriendMeta>>(() => loadFriendMeta(me.userID));
@@ -193,8 +188,6 @@ function FriendDetail({ friendUserID, compact, onBack, onOpenChat, onDeleted }: 
             {ok && <Alert severity="success" sx={{ mb: 1.5 }} onClose={() => setOk('')}>{ok}</Alert>}
             <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
               <Button variant="contained" startIcon={<ChatBubbleOutlined />} onClick={() => onOpenChat({ type: 'friend', id: friend.friendUserID })}>发消息</Button>
-              <Button variant="outlined" startIcon={<PhoneOutlined />} disabled={Boolean(callApi.call)} onClick={() => void callApi.startCall(friend.friendUserID, CallType.Audio)}>语音通话</Button>
-              <Button variant="outlined" startIcon={<VideocamOutlined />} disabled={Boolean(callApi.call)} onClick={() => void callApi.startCall(friend.friendUserID, CallType.Video)}>视频通话</Button>
               <Button variant="outlined" color="error" startIcon={<BlockOutlined />} disabled={busy} onClick={() => setBlockConfirm(true)}>加入黑名单</Button>
               <Button variant="outlined" color="error" startIcon={<DeleteOutlined />} onClick={() => setDeleteConfirm(true)}>删除好友</Button>
             </Stack>
@@ -220,7 +213,7 @@ function FriendDetail({ friendUserID, compact, onBack, onOpenChat, onDeleted }: 
 
       <Dialog open={blockConfirm} onClose={() => setBlockConfirm(false)} maxWidth="xs" fullWidth>
         <DialogTitle>加入黑名单？</DialogTitle>
-        <DialogContent><Typography variant="body2">将 {display} 加入黑名单后，对方无法给你发消息或发起好友申请；可在「设置 → 隐私与安全 · 黑名单」中随时移出。</Typography></DialogContent>
+        <DialogContent><Typography variant="body2">将 {display} 加入黑名单后，对方无法给你发消息或发起好友申请。</Typography></DialogContent>
         <DialogActions>
           <Button onClick={() => setBlockConfirm(false)}>取消</Button>
           <Button color="error" variant="contained" disabled={busy} onClick={() => { setBlockConfirm(false); void run(() => aimClient.addBlack(friendUserID), '已加入黑名单：对方无法再给你发消息或发起好友申请'); }}>确认拉黑</Button>

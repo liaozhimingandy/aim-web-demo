@@ -4,15 +4,13 @@ import {
   ListItemIcon, ListItemText, Menu, MenuItem, Paper, Snackbar, TextField, Tooltip, Typography, Select, MenuItem as SelectItem, InputLabel, FormControl,
 } from '@mui/material';
 import {
-  AttachFile, ImageOutlined, Send, ArrowBack, PhoneOutlined, VideocamOutlined, KeyboardArrowDown, EmojiEmotionsOutlined,
+  AttachFile, ImageOutlined, Send, ArrowBack, KeyboardArrowDown, EmojiEmotionsOutlined,
   SearchOutlined, InfoOutlined, Close, Mic, ReplyOutlined, ContentCopyOutlined, DeleteOutlined, UndoOutlined,
   CheckBoxOutlined, InfoOutlined as DetailOutlined, StopCircleOutlined, VideoLibraryOutlined, AlternateEmail,
   ForwardToInboxOutlined, ContentCut,
 } from '@mui/icons-material';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Conversation, MessageData, SearchMessageHit, UploadResult } from '../../types/aim';
-import { CallType } from '../../services/rtc/client';
-import { useCall } from '../calls/CallProvider';
 import { aimClient } from '../../services/aim/client';
 import { bytesToBase64, encodeMessageText } from '../../services/aim-client/protocol';
 import { useAuthStore } from '../../stores/auth';
@@ -54,7 +52,6 @@ const TIME_GAP_MS = 5 * 60 * 1000;
 
 export function ChatPanel({ conversationID, peer, conversation, groupName, onBack, onOpenDetails, focusMessageID, initialUnread = 0, openSearchOnMount = false }: Props) {
   const me = useAuthStore((s) => s.user)!;
-  const callApi = useCall();
   const queryClient = useQueryClient();
   const isGroup = conversationID.startsWith('sg_');
   const groupID = isGroup ? conversationID.slice(3) : '';
@@ -1035,7 +1032,6 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     }
   };
 
-  const callBusy = Boolean(callApi.call);
   const replyPreview = replyTarget ? summarizeForReply(replyTarget) : '';
   const menuRecallRemaining = menu ? recallRemainingMs(menu.message, recallTick) : 0;
   const canRecallMenuMessage = Boolean(menu && canRecallMessage(menu.message, me.userID, recallTick));
@@ -1066,12 +1062,6 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
           </Typography>
         </Box>
         <Tooltip title="搜索聊天记录"><IconButton aria-label="搜索聊天记录" size="small" onClick={() => { setSearchOpen(true); setSearchError(''); }}><SearchOutlined fontSize="small" /></IconButton></Tooltip>
-        {!isGroup && otherID && (
-          <>
-            <Tooltip title={callBusy ? '当前正在通话中' : '语音通话'}><span><IconButton aria-label="语音通话" size="small" disabled={callBusy} onClick={() => void callApi.startCall(otherID, CallType.Audio)}><PhoneOutlined fontSize="small" /></IconButton></span></Tooltip>
-            <Tooltip title={callBusy ? '当前正在通话中' : '视频通话'}><span><IconButton aria-label="视频通话" size="small" disabled={callBusy} onClick={() => void callApi.startCall(otherID, CallType.Video)}><VideocamOutlined fontSize="small" /></IconButton></span></Tooltip>
-          </>
-        )}
         {onOpenDetails && <Tooltip title={isGroup ? '群聊信息' : '聊天详情'}><IconButton aria-label={isGroup ? '群聊信息' : '聊天详情'} size="small" onClick={onOpenDetails}><InfoOutlined fontSize="small" /></IconButton></Tooltip>}
       </Box>
 
