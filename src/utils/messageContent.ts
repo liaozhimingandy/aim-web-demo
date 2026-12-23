@@ -166,11 +166,18 @@ export interface AtTextContent {
 /** 表情消息走 110 Custom，用 customType 区分具体形态，避免占用协议保留号。 */
 export interface StickerContent {
   customType: 'sticker';
-  url: string;
+  /** 新协议：服务端稳定素材 ID，需要换取签名地址后才能显示（可离线缓存）。 */
+  assetID?: string;
+  /** 兼容旧协议：早期客户端直接把 url 写进消息。 */
+  url?: string;
   width?: number;
   height?: number;
   stickerID?: string;
   packageID?: string;
+  packID?: string;
+  format?: string;
+  altText?: string;
+  version?: number;
 }
 
 function parseJson<T>(content: string): T | undefined {
@@ -191,7 +198,11 @@ export const parseCard = (content: string) => parseJson<CardContent>(content);
 export const parseLocation = (content: string) => parseJson<LocationContent>(content);
 export function parseSticker(content: string): StickerContent | undefined {
   const value = parseJson<StickerContent>(content);
-  return value?.customType === 'sticker' && typeof value.url === 'string' ? value : undefined;
+  if (value?.customType !== 'sticker') return undefined;
+  // 新协议只带 assetID（Android/iOS 发送的形态），旧协议带 url；两者任一可用即可展示。
+  const hasAsset = typeof value.assetID === 'string' && value.assetID.length > 0;
+  const hasURL = typeof value.url === 'string' && value.url.length > 0;
+  return hasAsset || hasURL ? value : undefined;
 }
 
 /** 通用 JSON 对象解析，供 Custom(110) 等可扩展类型读取自定义字段。 */

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { Box, IconButton, InputBase, Paper, Tab, Tabs, Tooltip, Typography } from '@mui/material';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Box, Button, Dialog, IconButton, InputBase, Paper, Tab, Tabs, Tooltip, Typography } from '@mui/material';
 import { Search, Close } from '@mui/icons-material';
 
 interface EmojiCategory { id: string; label: string; icon: string; emojis: string[] }
@@ -35,6 +35,36 @@ export function EmojiPicker({ open, onEmoji, onSticker, onClose }: {
     try { return JSON.parse(localStorage.getItem(FAVORITE_KEY) || '[]') as string[]; } catch { return []; }
   });
   const panelRef = useRef<HTMLDivElement>(null);
+  // 长按预览：与 Android/iOS 一致，长按贴纸先放大预览，点「发送」才真正发出
+  const [preview, setPreview] = useState<{ url: string; id: string } | null>(null);
+  const pressTimerRef = useRef<number | null>(null);
+  const pressFiredRef = useRef(false);
+
+  const clearPress = () => {
+    if (pressTimerRef.current !== null) {
+      window.clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
+  };
+  useEffect(() => clearPress, []);
+
+  const startPress = (event: ReactPointerEvent<HTMLElement>, url: string, id: string) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    pressFiredRef.current = false;
+    clearPress();
+    pressTimerRef.current = window.setTimeout(() => {
+      pressTimerRef.current = null;
+      pressFiredRef.current = true;
+      setPreview({ url, id });
+    }, 420);
+  };
+
+  const endPress = () => {
+    clearPress();
+    const fired = pressFiredRef.current;
+    pressFiredRef.current = false;
+    return fired;
+  };
 
   useEffect(() => {
     if (!open) return undefined;
@@ -129,11 +159,26 @@ export function EmojiPicker({ open, onEmoji, onSticker, onClose }: {
           ) : <Typography variant="caption" color="text.secondary" sx={{ display: 'block', py: 4, textAlign: 'center' }}>没有匹配的表情</Typography>
         ) : current?.id === 'stickers' ? (
           <Box>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>内置贴纸（前端静态资源，当前服务端未提供自定义贴纸上传）</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>内置贴纸（前端静态资源，当前服务端未提供自定义贴纸上传）· 长按可预览</Typography>
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
               {STICKERS.map((id) => {
                 const url = `${window.location.origin}${import.meta.env.BASE_URL || '/'}stickers/${id}.svg`;
-                return <Box key={id} component="button" type="button" onClick={() => onSticker?.(url, id)} sx={{ border: 0, p: 0.5, borderRadius: 2, cursor: 'pointer', bgcolor: 'action.hover', '&:hover': { bgcolor: 'action.selected' } }}><Box component="img" src={url} alt={id} sx={{ width: '100%', aspectRatio: '1', display: 'block' }} /></Box>;
+                return (
+                  <Box
+                    key={id}
+                    component="button"
+                    type="button"
+                    onPointerDown={(e: ReactPointerEvent<HTMLElement>) => startPress(e, url, id)}
+                    onPointerUp={() => { if (endPress()) return; }}
+                    onPointerLeave={clearPress}
+                    onPointerCancel={clearPress}
+                    onContextMenu={(e: ReactMouseEvent) => { e.preventDefault(); setPreview({ url, id }); }}
+                    onClick={() => { if (pressFiredRef.current) { pressFiredRef.current = false; return; } onSticker?.(url, id); }}
+                    sx={{ border: 0, p: 0.5, borderRadius: 2, cursor: 'pointer', bgcolor: 'action.hover', '&:hover': { bgcolor: 'action.selected' } }}
+                  >
+                    <Box component="img" src={url} alt={id} sx={{ width: '100%', aspectRatio: '1', display: 'block' }} />
+                  </Box>
+                );
               })}
             </Box>
           </Box>
@@ -152,6 +197,15 @@ export function EmojiPicker({ open, onEmoji, onSticker, onClose }: {
           </>
         )}
       </Box>
+      <Dialog open={Boolean(preview)} onClose={() => setPreview(null)} maxWidth="xs">
+        <Box sx={{ p: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5, minWidth: 240 }}>
+          {preview && <Box component="img" src={preview.url} alt={preview.id} sx={{ width: 200, height: 200, objectFit: 'contain' }} />}
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button variant="contained" onClick={() => { if (preview) onSticker?.(preview.url, preview.id); setPreview(null); }}>发送</Button>
+            <Button onClick={() => setPreview(null)}>关闭</Button>
+          </Box>
+        </Box>
+      </Dialog>
     </Paper>
   );
 }

@@ -48,4 +48,14 @@ describe('messageContent 文本与通知解析', () => {
     expect(parseSticker(sticker)?.stickerID).toBe('smile');
     expect(parseSticker(b64(JSON.stringify({ customType: 'other', url: 'x' })))).toBeUndefined();
   });
+
+  it('新协议表情只带稳定 assetID（Android/iOS 发送形态）也要能解析', () => {
+    // Android/iOS 表情消息不带 url，只有 assetID；Web 端需要靠 assetID 换签名地址后再显示
+    const payload = b64(JSON.stringify({ customType: 'sticker', schema: 1, assetID: 'aim_anim_gif_01_s01', format: 'gif', altText: '开心旋转' }));
+    const parsed = parseSticker(payload);
+    expect(parsed?.assetID).toBe('aim_anim_gif_01_s01');
+    expect(parsed?.format).toBe('gif');
+    // 既没有 assetID 也没有 url 的脏数据不能当成表情渲染
+    expect(parseSticker(b64(JSON.stringify({ customType: 'sticker', stickerID: 'broken' })))).toBeUndefined();
+  });
 });

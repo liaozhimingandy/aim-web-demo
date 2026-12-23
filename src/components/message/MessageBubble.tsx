@@ -17,6 +17,7 @@ import {
   isNoticeType, parseAtText, parseCallRecord, parseCard, parseFile, parseJsonObject, parseLocation, parsePicture,
   parseSticker, parseVideo, parseVoice,
 } from '../../utils/messageContent';
+import StickerImage from './StickerImage';
 
 export interface MessageBubbleProps {
   message: MessageData;
@@ -410,7 +411,8 @@ function renderContent(message: MessageData, mine: boolean, onLocateMessage?: (c
     case ContentType.CUSTOM: {
       const sticker = parseSticker(message.content);
       if (sticker) {
-        return <Box component="img" src={sticker.url} alt={sticker.stickerID || '表情'} sx={{ width: sticker.width || 120, height: sticker.height || 'auto', maxWidth: 150, maxHeight: 150, display: 'block', objectFit: 'contain' }} />;
+        // 表情当裸素材展示：无背景、无圆角裁切，动图保持原始动效（与 Android/iOS 一致）
+        return <StickerImage sticker={sticker} />;
       }
       const custom = parseJsonObject(message.content);
       const label = typeof custom?.customType === 'string' ? custom.customType : '';
