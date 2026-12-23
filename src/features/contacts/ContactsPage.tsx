@@ -413,13 +413,14 @@ export function ContactsPage() {
             compact={compact}
             onBack={clearSelection}
             onOpenChat={openChat}
+            onOpenProfile={() => navigate('/app/profile')}
             onDeleted={clearSelection}
           />
         ) : (
           <Box sx={{ flexGrow: 1, display: 'grid', placeItems: 'center' }}>
             <Box sx={{ textAlign: 'center', px: 2 }}>
               <Typography variant="h6" sx={{ fontWeight: 700 }}>选择好友或群组查看资料</Typography>
-              <Typography color="text.secondary" sx={{ mt: 1 }}>左侧选择联系人，可查看资料、发消息或管理群成员</Typography>
+              <Typography color="text.secondary" sx={{ mt: 1 }}>左侧选择联系人，可查看资料、发消息、通话，或管理群成员</Typography>
             </Box>
           </Box>
         )}

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type ProxyOptions } from 'vite';
 
-const base = process.env.VITE_BASE_PATH || '/chat/';
+const base = process.env.VITE_BASE_PATH || '/';
 // public/sdk/aim-sdk.js 没有构建哈希，用内容摘要作为查询串版本号，SDK 门面更新后自动破缓存。
 const sdkFacadeVersion = createHash('sha256')
   .update(readFileSync(fileURLToPath(new URL('./public/sdk/aim-sdk.js', import.meta.url))))

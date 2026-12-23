@@ -5,8 +5,9 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { aimClient } from '../../services/aim/client';
 import { useAuthStore } from '../../stores/auth';
+import { ConnectionSettings } from './ConnectionSettings';
 import { QrLoginPanel } from './QrLoginPanel';
-import { ALLOW_TOKEN_LOGIN, APP_NAME, IS_DEV_TEST_ENV } from '../../config';
+import { ALLOW_SERVER_CONFIG, ALLOW_TOKEN_LOGIN, APP_NAME, IS_DEV_TEST_ENV } from '../../config';
 import { saveQrCredentials, type QrLoginToken } from '../../services/auth/qrLogin';
 
 type LoginMode = 'qr' | 'token';
@@ -75,7 +76,21 @@ export function LoginPage() {
         <Paper elevation={0} sx={{ width: '100%', p: 4, borderRadius: 3, border: '1px solid', borderColor: 'divider' }}>
           <Stack spacing={2.5}>
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-              <Box component="img" src={`${import.meta.env.BASE_URL}favicon.png`} alt="AIM" sx={{ width: 44, height: 44, borderRadius: 2 }} />
+              <Box
+                sx={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 2,
+                  display: 'grid',
+                  placeItems: 'center',
+                  color: '#fff',
+                  fontWeight: 700,
+                  fontSize: 20,
+                  background: (theme) => `linear-gradient(135deg, ${theme.palette.primary.light}, ${theme.palette.primary.dark})`,
+                }}
+              >
+                A
+              </Box>
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="h5" sx={{ fontWeight: 700, letterSpacing: -0.3 }}>{APP_NAME}</Typography>
                 <Typography variant="caption" color="text.secondary">
@@ -138,6 +153,7 @@ export function LoginPage() {
             )}
           </Stack>
         </Paper>
+        {ALLOW_SERVER_CONFIG && <ConnectionSettings />}
       </Stack>
     </Box>
   );
