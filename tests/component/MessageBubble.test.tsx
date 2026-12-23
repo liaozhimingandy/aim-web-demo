@@ -65,4 +65,15 @@ describe('MessageBubble 组件', () => {
     rerender(<MessageBubble mine={false} message={{ ...base, contentType: ContentType.TEXT, content: '你好', sendTime: Date.now() } as MessageData} />);
     expect(screen.queryByText('@了你')).toBeNull();
   });
+
+  it('表情消息走裸素材渲染：没有气泡背景，素材缺失时给「表情」占位而不是空白', async () => {
+    // 新协议表情只带 assetID；测试环境没有 IndexedDB / 登录态，取不到素材，应降级为占位
+    const content = b64(JSON.stringify({ customType: 'sticker', assetID: 'aim_anim_gif_01_s01', format: 'gif', altText: '开心旋转' }));
+    render(<MessageBubble mine message={{ ...base, contentType: ContentType.CUSTOM, content } as MessageData} />);
+    const placeholder = await screen.findByText('表情');
+    expect(placeholder.getAttribute('aria-label')).toBe('开心旋转');
+    // 表情气泡不应该被套上主色 Paper 背景
+    const paper = placeholder.closest('.MuiPaper-root');
+    if (paper) expect(getComputedStyle(paper).backgroundColor).not.toMatch(/rgb\(2, 122, 255\)/);
+  });
 });

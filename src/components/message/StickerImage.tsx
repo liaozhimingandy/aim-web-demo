@@ -117,6 +117,9 @@ export default function StickerImage({ sticker, alt }: { sticker: StickerContent
     );
   }
 
+  // 还在解析/下载时不要渲染空 src（浏览器会重新请求当前页面），留一个等尺寸透明占位避免布局跳动
+  if (!src) return <span aria-hidden style={{ display: 'inline-block', width, height }} />;
+
   return (
     <img
       src={src}
