@@ -13,15 +13,16 @@ export function conversationPeer(conversationID: string, selfID: string): string
   const selfFirst = `${selfID}_`;
   if (rest.startsWith(selfFirst)) {
     const peer = rest.slice(selfFirst.length);
-    return peer && peer !== selfID ? peer : '';
+    // peer === selfID 表示“给自己发消息”的单聊（si_me_me），仍然是合法对端。
+    return peer || '';
   }
   const selfLast = `_${selfID}`;
   if (rest.endsWith(selfLast)) {
     const peer = rest.slice(0, rest.length - selfLast.length);
-    return peer && peer !== selfID ? peer : '';
+    return peer || '';
   }
   return '';
 }
 export function isSelfConversation(conversationID: string, userID: string): boolean {
-  return conversationID.startsWith('si_') && conversationPeer(conversationID, userID) !== '';
+  return conversationID.startsWith('si_') && conversationPeer(conversationID, userID) === userID;
 }

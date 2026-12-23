@@ -177,7 +177,7 @@ export function ConversationsPage() {
   const startChat = () => {
     const id = newPeer.trim();
     if (!/^[a-zA-Z0-9_.-]{2,64}$/.test(id)) { setNewError('请输入合法用户 ID'); return; }
-    if (id === me.userID) { setNewError('不能和自己聊天'); return; }
+    // 允许给自己发消息（类似微信文件传输助手），会话 ID 为 si_<me>_<me>。
     const cid = directConversationID(me.userID, id);
     setNewOpen(false); setNewPeer(''); setNewError(''); open(cid, id);
   };

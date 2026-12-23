@@ -63,7 +63,8 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   const [initialLoading, setInitialLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const [text, setText] = useState(() => getDraft(conversationID));
+  const initialDraftOf = () => getDraft(conversationID) || conversation?.draftText || '';
+  const [text, setText] = useState(initialDraftOf);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [uploadingLabel, setUploadingLabel] = useState('');
@@ -158,7 +159,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   useEffect(() => {
     let cancelled = false;
     pendingSendRef.current = 0; setSending(false); selectionRef.current = null;
-    const initialDraft = getDraft(conversationID);
+    const initialDraft = getDraft(conversationID) || conversation?.draftText || '';
     textRef.current = initialDraft;
     setMessages([]); setHasMore(true); setError(''); setText(initialDraft);
     setReplyTarget(null); setSelectMode(false); setSelected(new Set()); setMenu(null); setEmojiOpen(false); setConfirmAction(null);
@@ -315,6 +316,15 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
   useEffect(() => {
     if (openSearchOnMount) setSearchOpen(true);
   }, [openSearchOnMount, conversationID]);
+
+  // 从会话列表进入时会话数据可能晚于首帧到达：本地内存无草稿时，用 SDK 持久化的 draftText 兜底还原。
+  useEffect(() => {
+    const persisted = conversation?.draftText || '';
+    if (!persisted || textRef.current) return;
+    textRef.current = persisted;
+    setText(persisted);
+    setDraft(conversationID, persisted);
+  }, [conversation?.draftText, conversationID]);
 
   // 右键菜单打开期间每秒刷新撤回倒计时，到点后自动禁用撤回入口。
   useEffect(() => {
