@@ -19,6 +19,7 @@ import {
 } from '../../utils/messageContent';
 import StickerImage from './StickerImage';
 import { BubbleTail } from './BubbleTail';
+import { BRAND_COLOR } from '../../app/theme';
 import { useTheme } from '@mui/material/styles';
 
 export interface MessageBubbleProps {
@@ -88,7 +89,8 @@ export function MessageBubble({ message, mine, onRetry, showAvatar = true, showN
   const bubbleFill = failed
     ? theme.palette.action.hover
     : mine
-      ? theme.palette.primary.main
+      // 自己消息固定用品牌蓝（深浅主题同一个蓝、文字纯白），与 Android AimColor.ChatMine 一致
+      ? BRAND_COLOR
       : mentionMe
         ? (theme.palette.mode === 'light' ? 'rgba(255,193,7,.12)' : 'rgba(255,193,7,.10)')
         : theme.palette.background.paper;
