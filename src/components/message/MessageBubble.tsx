@@ -18,6 +18,8 @@ import {
   parseSticker, parseVideo, parseVoice,
 } from '../../utils/messageContent';
 import StickerImage from './StickerImage';
+import { BubbleTail } from './BubbleTail';
+import { useTheme } from '@mui/material/styles';
 
 export interface MessageBubbleProps {
   message: MessageData;
@@ -80,6 +82,25 @@ export function MessageBubble({ message, mine, onRetry, showAvatar = true, showN
   const failed = mine && message.status === 'failed';
   const failure = failed ? describeSendFailure(message.error) : null;
 
+  const theme = useTheme();
+  // 气泡配色：与 Android AimMessageBubble 一致 —— 自己固定品牌蓝 + 白字；
+  // 对方白/深灰底 + 深色字；失败态灰底 + 虚线红框。
+  const bubbleFill = failed
+    ? theme.palette.action.hover
+    : mine
+      ? theme.palette.primary.main
+      : mentionMe
+        ? (theme.palette.mode === 'light' ? 'rgba(255,193,7,.12)' : 'rgba(255,193,7,.10)')
+        : theme.palette.background.paper;
+  const bubbleBorder = mine
+    ? 'transparent'
+    : failed
+      ? theme.palette.error.main
+      : mentionMe
+        ? theme.palette.warning.main
+        : theme.palette.divider;
+  const bubbleColor = mine && !failed ? theme.palette.primary.contrastText : theme.palette.text.primary;
+
   return (
     <Box
       data-msgid={message.clientMsgID}
@@ -119,42 +140,44 @@ export function MessageBubble({ message, mine, onRetry, showAvatar = true, showN
         : <Box sx={{ width: 34, flexShrink: 0 }} />)}
       <Box sx={{ maxWidth: '72%', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start' }}>
         {!mine && showName && (
-          <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5, mb: 0.35 }}>{senderName}</Typography>
+          // 群聊昵称贴着气泡左上角：留 14px（尾巴 10 + 3 + 描边），与 Android 的昵称缩进一致
+          <Typography variant="caption" color="text.secondary" sx={{ ml: '14px', mb: 0.35 }}>{senderName}</Typography>
         )}
         {mentionMe && !mine && (
-          <Typography variant="caption" sx={{ ml: 0.5, mb: 0.25, px: 0.75, borderRadius: 99, bgcolor: 'warning.main', color: 'warning.contrastText', fontWeight: 700 }}>@了你</Typography>
+          <Typography variant="caption" sx={{ ml: '14px', mb: 0.25, px: 0.75, borderRadius: 99, bgcolor: 'warning.main', color: 'warning.contrastText', fontWeight: 700 }}>@了你</Typography>
         )}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexDirection: mine ? 'row-reverse' : 'row', maxWidth: '100%' }}>
-          <Paper
-            elevation={0}
-            sx={isMedia
-              ? { p: 0, bgcolor: 'transparent', border: 'none', overflow: 'visible', maxWidth: '100%' }
-              : {
-                px: 1.35, py: 0.95, maxWidth: '100%',
-                borderRadius: mine ? '16px 6px 16px 16px' : '6px 16px 16px 16px',
-                bgcolor: mine ? 'primary.main' : 'background.paper',
-                color: mine ? 'primary.contrastText' : 'text.primary',
-                border: '1px solid',
-                borderColor: mentionMe && !mine ? 'warning.main' : mine ? 'transparent' : 'divider',
-                ...(mentionMe && !mine ? { bgcolor: 'rgba(255,193,7,.10)' } : {}),
-                overflowWrap: 'anywhere',
-                '& a': { color: 'inherit' },
-                ...(failed ? {
-                  bgcolor: 'action.hover',
-                  color: 'text.primary',
-                  border: '1px dashed',
-                  borderColor: 'error.main',
-                  opacity: 0.92,
-                } : {}),
-              }}
-          >
-            {renderContent(message, mine, selectMode ? undefined : onLocateMessage)}
-            {showTime && !isMedia && (
-              <Typography variant="caption" component="span" sx={{ display: 'block', textAlign: 'right', opacity: 0.68, mt: 0.3, fontSize: 11, lineHeight: 1.2 }}>
-                {formatTime(message.sendTime)}
-              </Typography>
-            )}
-          </Paper>
+          {isMedia ? (
+            <Paper elevation={0} sx={{ p: 0, bgcolor: 'transparent', border: 'none', overflow: 'visible', maxWidth: '100%' }}>
+              {renderContent(message, mine, selectMode ? undefined : onLocateMessage)}
+            </Paper>
+          ) : (
+            // 气泡外壳：左侧/右侧留出 9.6px 给尖角（尾巴与主体重叠 0.4px，轮廓连续无缝）。
+            // 外观规则对齐 Android AimMessageBubble：圆角 16、内边距 13/12/10、自己=品牌蓝白字、
+            // 对方=白/深灰底深色字 + 1px 细描边。
+            <Box sx={{ position: 'relative', maxWidth: '100%', pl: mine ? 0 : '9.6px', pr: mine ? '9.6px' : 0 }}>
+              <Box
+                sx={{
+                  px: '13px', pt: '12px', pb: '10px', maxWidth: '100%',
+                  borderRadius: '16px',
+                  bgcolor: bubbleFill,
+                  color: bubbleColor,
+                  border: failed ? '1px dashed' : `1px solid ${bubbleBorder}`,
+                  opacity: failed ? 0.92 : 1,
+                  overflowWrap: 'anywhere',
+                  '& a': { color: 'inherit' },
+                }}
+              >
+                {renderContent(message, mine, selectMode ? undefined : onLocateMessage)}
+                {showTime && (
+                  <Typography variant="caption" component="span" sx={{ display: 'block', textAlign: 'right', opacity: 0.68, mt: 0.3, fontSize: 11, lineHeight: 1.2 }}>
+                    {formatTime(message.sendTime)}
+                  </Typography>
+                )}
+              </Box>
+              <BubbleTail mine={mine} fill={bubbleFill} stroke={mine ? undefined : bubbleBorder} />
+            </Box>
+          )}
           {mine && message.status === 'sending' && <CircularProgress size={14} />}
           {failed && (
             <Tooltip title={`${failure?.reason ? `${failure.reason} · ` : ''}${failure?.label || '发送失败'}，点击重试`}>
