@@ -61,6 +61,9 @@ export function MessageBubble({ message, mine, onRetry, showAvatar = true, showN
     longPressFiredRef.current = false;
   };
   useEffect(() => clearLongPress, []);
+  // Hook 必须无条件调用：本组件在多处提前 return（系统消息 / 通话记录），
+  // 因此 useTheme 放在所有提前返回之前。
+  const theme = useTheme();
   // 系统消息（入群通知、撤回提示、会话类型 4 等）：居中灰字，不套气泡
   if (message.sessionType === 4 || message.contentType === 210 || isNoticeType(message.contentType)) {
     const text = isNoticeType(message.contentType)
@@ -83,7 +86,6 @@ export function MessageBubble({ message, mine, onRetry, showAvatar = true, showN
   const failed = mine && message.status === 'failed';
   const failure = failed ? describeSendFailure(message.error) : null;
 
-  const theme = useTheme();
   // 气泡配色：与 Android AimMessageBubble 一致 —— 自己固定品牌蓝 + 白字；
   // 对方白/深灰底 + 深色字；失败态灰底 + 虚线红框。
   const bubbleFill = failed
