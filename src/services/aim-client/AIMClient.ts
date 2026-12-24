@@ -4,9 +4,11 @@ import { loadEndpoints, type AIMEndpoints } from './endpoints';
 import type {
   AIMClientOptions, AIMEventMap, AIMUser, BlackUser, ConnectionState, Conversation, Friend, FriendRequest,
   GroupInfo, GroupMember, MessageData, SearchMessageHit, MessageSearchParams, StrangerMsgRequest, UploadResult,
+  UserNameState, UserNameSetResult, UserNameCheckResult,
 } from '../../types/aim';
 import { bytesToBase64, decodePush, decodeSendResp, encodeMessageText, encodeWireMessage } from './protocol';
 import { conversationPeer } from '../../utils/conversation';
+import { newUUIDv7 } from '../../utils/message-order';
 
 interface ApiResponse<T> {
   errCode: number;
@@ -40,7 +42,8 @@ export class AIMError extends Error {
 }
 
 const genOperationID = () => `aim-web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-const genClientMsgID = () => `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+// AIM ID Standard 1.0：客户端消息主键统一 UUIDv7（与服务端、SDK Core 同格式）。
+const genClientMsgID = () => newUUIDv7();
 
 /** 服务端 constant.SingleChatType */
 const SESSION_SINGLE = 1;
@@ -353,12 +356,45 @@ export class AIMClient {
     localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
   }
 
+  // ---- 公开用户名（user_name）----
+  // 约定：user_id 取自 Token；用户名可空、全局唯一、大小写不敏感，唯一性由服务端判定。
+
+  async getUserName(): Promise<UserNameState> {
+    const data = await this.requestGet<{ userName?: string; set?: boolean; userID?: string }>('/user/user_name');
+    const userName = String(data?.userName ?? '');
+    return { userID: data?.userID, userName, set: Boolean(data?.set) || userName.length > 0 };
+  }
+
+  async setUserName(userName: string): Promise<UserNameSetResult> {
+    const data = await this.request<UserNameSetResult>('/user/set_user_name', { user_name: userName });
+    return { userName: String(data?.userName ?? ''), normalized: data?.normalized };
+  }
+
+  async checkUserName(userName: string): Promise<UserNameCheckResult> {
+    const data = await this.requestGet<{ available?: boolean; reason?: string; normalized?: string }>(
+      '/user/check_user_name', { user_name: userName },
+    );
+    return { available: Boolean(data?.available), reason: String(data?.reason ?? ''), normalized: data?.normalized };
+  }
+
+  async searchByUserName(userName: string): Promise<AIMUser | null> {
+    const data = await this.requestGet<{ found?: boolean; user?: Record<string, unknown> }>(
+      '/user/search_by_user_name', { user_name: userName },
+    );
+    if (!data?.found || !data.user) return null;
+    const u = data.user;
+    return {
+      userID: String(u.userID ?? ''), nickname: String(u.nickname ?? ''), faceURL: String(u.faceURL ?? ''),
+      createTime: 0, userName: String(u.userName ?? ''),
+    };
+  }
+
   async getUsersInfo(userIDs: string[]): Promise<AIMUser[]> {
     if (!userIDs.length) return [];
     const data = await this.request<{ usersInfo?: Array<Record<string, unknown>> }>('/user/get_users_info', { userIDs });
     return (data.usersInfo ?? []).map((u) => ({
       userID: String(u.userID ?? ''), nickname: String(u.nickname ?? ''), faceURL: String(u.faceURL ?? ''),
-      createTime: Number(u.createTime ?? 0),
+      createTime: Number(u.createTime ?? 0), userName: String(u.userName ?? ''),
     }));
   }
 
@@ -580,6 +616,18 @@ export class AIMClient {
       },
     });
     return resp.data as Blob;
+  }
+
+  private async requestGet<T>(path: string, params?: Record<string, string>): Promise<T> {
+    if (!this.token) throw new AIMError('缺少登录 token', 1001);
+    const resp = await this.http.get<ApiResponse<T>>(path, {
+      params,
+      headers: { operationID: genOperationID(), token: this.token },
+      timeout: 20000,
+    });
+    const payload = resp.data;
+    if (payload.errCode !== 0) throw new AIMError(payload.errMsg || `请求失败 (${payload.errCode})`, payload.errCode);
+    return payload.data;
   }
 
   private async request<T>(path: string, body: unknown): Promise<T> {

@@ -46,6 +46,9 @@ const itemSx = (active: boolean) => ({
   } : {}),
 });
 
+/** 与服务端一致的用户名格式（仅用于判断输入该走用户名搜索还是用户 ID 搜索）。 */
+const USERNAME_INPUT = /^[A-Za-z][A-Za-z0-9_]{2,31}$/;
+
 export function ContactsPage() {
   const me = useAuthStore((s) => s.user)!;
   const navigate = useNavigate();
@@ -176,9 +179,15 @@ export function ContactsPage() {
 
   const doSearch = async () => {
     setBusy(true); setSearchError(''); setSearchOk(''); setSearchResult(null);
+    const keyword = searchID.trim();
     try {
-      const users = await aimClient.getUsersInfo([searchID.trim()]);
-      if (users[0]) setSearchResult(users[0]); else setSearchError('未找到该用户');
+      // 先按用户名精确搜索（不区分大小写）；不像用户名时再按用户 ID 查
+      if (USERNAME_INPUT.test(keyword) && !keyword.includes('-')) {
+        const byName = await aimClient.searchByUserName(keyword);
+        if (byName) { setSearchResult(byName); return; }
+      }
+      const users = await aimClient.getUsersInfo([keyword]);
+      if (users[0]) setSearchResult(users[0]); else setSearchError('未找到该用户名或用户 ID 对应的用户');
     } catch (e) { setSearchError(e instanceof Error ? e.message : '查询失败'); } finally { setBusy(false); }
   };
   const addFriend = async () => {
@@ -232,7 +241,7 @@ export function ContactsPage() {
           <Tooltip title="添加朋友"><IconButton size="small" aria-label="添加朋友" onClick={() => { setSearchOpen(true); setSearchOk(''); setSearchError(''); }}><PersonAdd fontSize="small" /></IconButton></Tooltip>
         </Stack>
         <TextField
-          size="small" fullWidth placeholder="搜索好友 / 群组 / 用户ID" value={filter} onChange={(e) => setFilter(e.target.value)}
+          size="small" fullWidth placeholder="搜索好友 / 群组 / 用户名 / 用户ID" value={filter} onChange={(e) => setFilter(e.target.value)}
           slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }}
         />
         <FormControl size="small" fullWidth sx={{ mt: 1 }}>
@@ -452,7 +461,7 @@ export function ContactsPage() {
         <DialogTitle>添加朋友</DialogTitle>
         <DialogContent>
           <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-            <TextField fullWidth size="small" label="用户 ID" value={searchID} onChange={(e) => { setSearchID(e.target.value); setSearchError(''); setSearchOk(''); }} onKeyDown={(e) => { if (e.key === 'Enter' && searchID.trim()) void doSearch(); }} />
+            <TextField fullWidth size="small" label="用户名或用户 ID" value={searchID} onChange={(e) => { setSearchID(e.target.value); setSearchError(''); setSearchOk(''); }} onKeyDown={(e) => { if (e.key === 'Enter' && searchID.trim()) void doSearch(); }} />
             <Button variant="outlined" onClick={() => void doSearch()} disabled={busy || !searchID.trim()} startIcon={<Search />}>查询</Button>
           </Stack>
           {searchError && <Alert severity="error" sx={{ mt: 2 }}>{searchError}</Alert>}
@@ -460,7 +469,12 @@ export function ContactsPage() {
           {searchResult && (
             <Box sx={{ mt: 2, p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 2, display: 'flex', gap: 1.5, alignItems: 'center' }}>
               <Avatar src={searchResult.faceURL}>{searchResult.nickname.slice(0, 1)}</Avatar>
-              <Box><Typography sx={{ fontWeight: 600 }}>{searchResult.nickname}</Typography><Typography variant="caption" color="text.secondary">{searchResult.userID}</Typography></Box>
+              <Box>
+                <Typography sx={{ fontWeight: 600 }}>{searchResult.nickname}</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {searchResult.userName ? `@${searchResult.userName}` : '未设置用户名'}
+                </Typography>
+              </Box>
             </Box>
           )}
         </DialogContent>

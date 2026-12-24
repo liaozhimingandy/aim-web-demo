@@ -6,6 +6,7 @@ import { bytesToBase64, decodeMessageText, encodeMessageText } from '../aim-clie
 import { conversationPeer, directConversationID } from '../../utils/conversation';
 import { loadStoredSession, removeStoredSession, saveStoredSession } from '../../utils/authSession';
 import { NOTICE_LABELS } from '../../utils/messageContent';
+import { compareMessageOrder, newUUIDv7, parseSeq } from '../../utils/message-order';
 import {
   clearFailedMessage, clearSendFailure, listFailedMessages, listSendFailureIDs, loadSendFailure,
   saveFailedMessage, saveSendFailure,
@@ -14,6 +15,9 @@ import { bindEventCallback, getWasmEventDiagnostics, loadWasmSdk, unwrapGoResult
 import type {
   AIMClientOptions, AIMEventMap, AIMUser, BlackUser, ConnectionState, Conversation, Friend, FriendRequest,
   GroupInfo, GroupMember, HistoryPage, MessageData, SearchMessageHit, MessageSearchParams, StrangerMsgRequest, UploadResult,
+  UserNameState,
+  UserNameSetResult,
+  UserNameCheckResult,
 } from '../../types/aim';
 
 interface ApiResponse<T> { errCode: number; errMsg: string; errDlt?: string; data: T }
@@ -53,7 +57,8 @@ const errorCodeOf = (error: unknown): number | undefined => {
   const e = error as { errCode?: number; code?: number } | null | undefined;
   return e?.errCode ?? e?.code;
 };
-const genClientMsgID = () => `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+// AIM ID Standard 1.0：客户端消息主键统一 UUIDv7（与服务端、SDK Core 同格式）。
+const genClientMsgID = () => newUUIDv7();
 
 const delay = (ms: number) => new Promise<void>((resolve) => { window.setTimeout(resolve, ms); });
 
@@ -686,8 +691,52 @@ export class WasmAIMClient {
     const data = await this.request<{ usersInfo?: Array<Record<string, unknown>> }>('/user/get_users_info', { userIDs });
     return (data.usersInfo ?? []).map((u) => ({
       userID: String(u.userID ?? ''), nickname: String(u.nickname ?? ''), faceURL: String(u.faceURL ?? ''),
-      createTime: Number(u.createTime ?? 0),
+      createTime: Number(u.createTime ?? 0), userName: String(u.userName ?? ''),
     }));
+  }
+
+  /**
+   * 读取自己的公开用户名；set=false 表示未设置（空状态，不是错误）。
+   * 服务端约定：user_id 一律取自 Token，客户端不传他人身份。
+   */
+  async getUserName(): Promise<UserNameState> {
+    const data = await this.requestGet<{ userName?: string; set?: boolean; userID?: string }>('/user/user_name');
+    const userName = String(data?.userName ?? '');
+    return { userID: data?.userID, userName, set: Boolean(data?.set) || userName.length > 0 };
+  }
+
+  /** 设置或修改自己的用户名；传空串表示清除（释放用户名）。唯一性由服务端与数据库约束保证。 */
+  async setUserName(userName: string): Promise<UserNameSetResult> {
+    const data = await this.request<UserNameSetResult>('/user/set_user_name', { user_name: userName });
+    return { userName: String(data?.userName ?? ''), normalized: data?.normalized };
+  }
+
+  /** 用户名可用性检查（交互辅助）；最终以 setUserName 的唯一约束为准。 */
+  async checkUserName(userName: string): Promise<UserNameCheckResult> {
+    const data = await this.requestGet<{ available?: boolean; reason?: string; normalized?: string }>(
+      '/user/check_user_name', { user_name: userName },
+    );
+    return {
+      available: Boolean(data?.available),
+      reason: String(data?.reason ?? ''),
+      normalized: data?.normalized,
+    };
+  }
+
+  /** 按用户名精确搜索用户；未命中返回 null（服务端不做模糊扫描）。 */
+  async searchByUserName(userName: string): Promise<AIMUser | null> {
+    const data = await this.requestGet<{ found?: boolean; user?: Record<string, unknown> }>(
+      '/user/search_by_user_name', { user_name: userName },
+    );
+    if (!data?.found || !data.user) return null;
+    const u = data.user;
+    return {
+      userID: String(u.userID ?? ''),
+      nickname: String(u.nickname ?? ''),
+      faceURL: String(u.faceURL ?? ''),
+      createTime: 0,
+      userName: String(u.userName ?? ''),
+    };
   }
 
   async getGroupsInfo(groupIDs: string[]): Promise<GroupInfo[]> {
@@ -1148,7 +1197,8 @@ export class WasmAIMClient {
       sessionType: message.sessionType,
       contentType: message.contentType,
       content,
-      seq: message.seq,
+      // AIM ID Standard 1.0：seq 在协议里可能是字符串，回传给 SDK 前统一解析为整数。
+      seq: parseSeq(message.seq) ?? 0,
       sendTime: message.sendTime,
       createTime: message.sendTime,
       senderNickname: message.senderNickname,
@@ -1617,6 +1667,7 @@ export class WasmAIMClient {
             ...this.currentUser,
             nickname: typeof info.nickname === 'string' ? info.nickname : this.currentUser.nickname,
             faceURL: typeof info.faceURL === 'string' ? info.faceURL : this.currentUser.faceURL,
+            userName: typeof info.userName === 'string' ? info.userName : this.currentUser.userName,
           };
           this.currentUser = next;
           saveStoredSession(this.token, next);
@@ -1817,6 +1868,22 @@ export class WasmAIMClient {
     return conversation;
   }
 
+  /**
+   * GET 请求：与 POST 共用同一 axios 实例、鉴权头与 errCode 校验逻辑。
+   * 用户名查询类接口是 GET + query，不能走 POST。
+   */
+  private async requestGet<T>(path: string, params?: Record<string, string>): Promise<T> {
+    if (!this.token) throw new AIMError('缺少登录 token', 1001);
+    const resp = await this.http.get<ApiResponse<T>>(path, {
+      params,
+      headers: { operationID: genOperationID(), token: this.token },
+      timeout: 20000,
+    });
+    const payload = resp.data;
+    if (payload.errCode !== 0) throw new AIMError(payload.errMsg || `请求失败 (${payload.errCode})`, payload.errCode);
+    return payload.data;
+  }
+
   private async request<T>(path: string, body: unknown): Promise<T> {
     if (!this.token) throw new AIMError('缺少登录 token', 1001);
     const resp = await this.http.post<ApiResponse<T>>(path, body, {
@@ -1872,9 +1939,8 @@ function describeUploadError(error: unknown): string {
 
 /** 按发送时间升序排序（seq 在部分 wasm 发送路径下是 0，不能作为主排序键） */
 function compareMessages(a: MessageData, b: MessageData): number {
-  const byTime = a.sendTime - b.sendTime;
-  if (byTime !== 0) return byTime;
-  return (a.seq ?? 0) - (b.seq ?? 0);
+  // AIM ID Standard 1.0：以 conversation_seq 为主序，未分配 seq 的待发送消息排在最后。
+  return compareMessageOrder(a, b);
 }
 
 /** 从 MsgStruct 的各 *Elem 字段反推正文（content 为空时兜底）。 */

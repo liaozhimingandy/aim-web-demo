@@ -5,6 +5,41 @@ export interface AIMUser {
   nickname: string;
   faceURL: string;
   createTime?: number;
+  /** 公开用户名（user_name）：可空、全局唯一、大小写不敏感。空串/undefined 表示未设置。 */
+  userName?: string;
+}
+
+/** 用户名状态（Server getUserNameResp）；set=false 表示未设置。 */
+export interface UserNameState {
+  userID?: string;
+  userName: string;
+  set: boolean;
+  normalized?: string;
+}
+
+/** 用户名保存结果（Server setUserNameResp）。 */
+export interface UserNameSetResult {
+  userName: string;
+  normalized?: string;
+}
+
+/** 用户名可用性检查结果；reason: invalid_format / taken / reserved / empty。 */
+export interface UserNameCheckResult {
+  available: boolean;
+  reason: string;
+  normalized?: string;
+}
+
+/** 用户名精确搜索结果（只含公开字段）。 */
+export interface UserNameSearchResult {
+  found: boolean;
+  user?: {
+    userID: string;
+    nickname?: string;
+    faceURL?: string;
+    ex?: string;
+    userName?: string;
+  };
 }
 
 export interface MessageData {
@@ -18,7 +53,7 @@ export interface MessageData {
   sessionType: number;
   contentType: number;
   content: string;
-  seq?: number;
+  seq?: number | string;
   sendTime: number;
   status: 'sending' | 'sent' | 'failed' | 'received';
   error?: string;

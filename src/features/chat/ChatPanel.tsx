@@ -7,7 +7,7 @@ import {
   AttachFile, ImageOutlined, Send, ArrowBack, PhoneOutlined, VideocamOutlined, KeyboardArrowDown, EmojiEmotionsOutlined,
   SearchOutlined, InfoOutlined, Close, Mic, ReplyOutlined, ContentCopyOutlined, DeleteOutlined, UndoOutlined,
   CheckBoxOutlined, InfoOutlined as DetailOutlined, StopCircleOutlined, VideoLibraryOutlined, AlternateEmail,
-  ForwardToInboxOutlined, ContentCut,
+  ForwardToInboxOutlined, ContentCut, DownloadOutlined, ReplayOutlined,
 } from '@mui/icons-material';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Conversation, MessageData, SearchMessageHit, UploadResult } from '../../types/aim';
@@ -15,6 +15,7 @@ import { CallType } from '../../services/rtc/client';
 import { useCall } from '../calls/CallProvider';
 import { aimClient } from '../../services/aim/client';
 import { bytesToBase64, encodeMessageText } from '../../services/aim-client/protocol';
+import { compareMessageOrder, newUUIDv7 } from '../../utils/message-order';
 import { useAuthStore } from '../../stores/auth';
 import { useUiStore } from '../../stores/ui';
 import { MessageBubble } from '../../components/message/MessageBubble';
@@ -24,7 +25,7 @@ import { ScreenshotDialog } from './ScreenshotDialog';
 import { conversationPeer, directConversationID, groupConversationID } from '../../utils/conversation';
 import {
   ContentType, NOTICE_LABELS, buildAtTextContent, buildPictureContent, buildFileContent, buildVideoContent, buildVoiceContentWithDuration,
-  decodeTextContent, isNoticeType, parseAtText, parseFile, parseJsonObject, parsePicture,
+  decodeTextContent, isNoticeType, parseAtText, parseFile, parseJsonObject, parsePicture, parseVideo,
 } from '../../utils/messageContent';
 import { formatChatTimestamp } from '../../utils/format';
 import { describeSendFailure } from '../../utils/sendFailure';
@@ -563,7 +564,7 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     const sendConvID = conversationID;
     const currentReply = contentType === 101 ? replyTarget : null;
     setError('');
-    const clientMsgID = reuseClientMsgID ?? `c${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+    const clientMsgID = reuseClientMsgID ?? newUUIDv7();
     // 群聊中检测真实 @ 关系：只有文本命中成员名单（或群主/管理员 @所有人）才发送标准 106 AT_TEXT + atUserList
     const mentionIDs = contentType === 101 && isGroup ? resolveMentionIDs(payloadText) : [];
     const outgoingType = currentReply ? ContentType.QUOTE : mentionIDs.length ? ContentType.AT_TEXT : contentType;
@@ -631,6 +632,27 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
     };
     sendQueueRef.current = sendQueueRef.current.then(task, task);
     return sendQueueRef.current;
+  };
+
+  /** 微信式「保存图片/保存视频」：拉取原始文件后交给浏览器下载。 */
+  const saveMedia = async (url: string | undefined | null, fallbackName: string) => {
+    if (!url) { setNotice('媒体地址不存在，无法保存'); return; }
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = fallbackName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+      setNotice('已保存到本地下载目录');
+    } catch {
+      setNotice('保存失败：可先用图片预览里的下载，或在新窗口打开媒体后另存');
+    }
   };
 
   const retry = (m: MessageData) => {
@@ -1268,14 +1290,41 @@ export function ChatPanel({ conversationID, peer, conversation, groupName, onBac
         {menu && (
           <MenuItem onClick={() => { const target = menu.message; setMenu(null); void copyMessage(target); }}><ListItemIcon><ContentCopyOutlined fontSize="small" /></ListItemIcon><ListItemText>{copyMenuLabel(menu.message)}</ListItemText></MenuItem>
         )}
-        {menu && (
-          <MenuItem onClick={() => { setReplyTarget(menu.message); setMenu(null); }}><ListItemIcon><ReplyOutlined fontSize="small" /></ListItemIcon><ListItemText>回复</ListItemText></MenuItem>
-        )}
         {menu && canForwardMessage(menu.message) && (
           <MenuItem onClick={() => openForward([menu.message])}><ListItemIcon><ForwardToInboxOutlined fontSize="small" /></ListItemIcon><ListItemText>转发</ListItemText></MenuItem>
         )}
         {menu && (
           <MenuItem onClick={() => { setSelectMode(true); setSelected(new Set([menu.message.clientMsgID])); setMenu(null); }}><ListItemIcon><CheckBoxOutlined fontSize="small" /></ListItemIcon><ListItemText>多选</ListItemText></MenuItem>
+        )}
+        {menu && (
+          <MenuItem onClick={() => { setReplyTarget(menu.message); setMenu(null); }}><ListItemIcon><ReplyOutlined fontSize="small" /></ListItemIcon><ListItemText>引用</ListItemText></MenuItem>
+        )}
+        {menu && menu.message.contentType === ContentType.PICTURE && (
+          <MenuItem onClick={() => {
+            const pic = parsePicture(menu.message.content);
+            const src = pic?.sourcePicture?.url || pic?.url;
+            const name = pic?.fileName || 'aim-image.png';
+            setMenu(null);
+            void saveMedia(src, name);
+          }}>
+            <ListItemIcon><DownloadOutlined fontSize="small" /></ListItemIcon><ListItemText>保存图片</ListItemText>
+          </MenuItem>
+        )}
+        {menu && menu.message.contentType === ContentType.VIDEO && (
+          <MenuItem onClick={() => {
+            const video = parseVideo(menu.message.content);
+            const src = video?.videoUrl || video?.url;
+            const name = video?.fileName || 'aim-video.mp4';
+            setMenu(null);
+            void saveMedia(src, name);
+          }}>
+            <ListItemIcon><DownloadOutlined fontSize="small" /></ListItemIcon><ListItemText>保存视频</ListItemText>
+          </MenuItem>
+        )}
+        {menu && menu.message.sendID === me.userID && menu.message.status === 'failed' && (
+          <MenuItem onClick={() => { const target = menu.message; setMenu(null); retry(target); }}>
+            <ListItemIcon><ReplayOutlined fontSize="small" /></ListItemIcon><ListItemText>重新发送</ListItemText>
+          </MenuItem>
         )}
         {menu && menu.message.sendID === me.userID && menu.message.contentType !== ContentType.REVOKE
           && menu.message.status !== 'sending' && menu.message.status !== 'failed' && (
@@ -1567,9 +1616,8 @@ function showTimeSeparator(prevTs: number, ts: number): boolean {
 }
 
 function compareByTime(a: MessageData, b: MessageData): number {
-  const byTime = a.sendTime - b.sendTime;
-  if (byTime !== 0) return byTime;
-  return (a.seq ?? 0) - (b.seq ?? 0);
+  // AIM ID Standard 1.0：以 conversation_seq 为主序，未分配 seq 的本地待发送消息排在最后。
+  return compareMessageOrder(a, b);
 }
 
 function mergeMessage(list: MessageData[], incoming: MessageData): MessageData[] {

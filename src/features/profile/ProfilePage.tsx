@@ -6,6 +6,9 @@ import { useAuthStore } from '../../stores/auth';
 import { useRuntimeStore } from '../../stores/runtime';
 import { IS_DEV_TEST_ENV } from '../../config';
 
+/** 与服务端 username 包一致的输入格式（仅用于输入时的即时提示）。 */
+const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{2,31}$/;
+
 export function ProfilePage() {
   const user = useAuthStore((s) => s.user)!;
   const setUser = useAuthStore((s) => s.setUser);
@@ -14,6 +17,24 @@ export function ProfilePage() {
   const [msg, setMsg] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  // 用户名（user_name）：可空、全局唯一、大小写不敏感；与昵称完全分开
+  const [userName, setUserNameValue] = useState('');
+  const [userNameDraft, setUserNameDraft] = useState('');
+  const [userNameHint, setUserNameHint] = useState<{ text: string; ok: boolean } | null>(null);
+  const [userNameBusy, setUserNameBusy] = useState(false);
+
+  // 进入页面先读自己的用户名（空串表示未设置，这是正常状态）
+  useEffect(() => {
+    let alive = true;
+    void aimClient.getUserName()
+      .then((state) => {
+        if (!alive) return;
+        setUserNameValue(state.userName);
+        setUserNameDraft(state.userName);
+      })
+      .catch(() => { /* 未登录或网络异常时保持空状态，不阻塞页面 */ });
+    return () => { alive = false; };
+  }, []);
 
   // 其他端更新本人资料时，SDK 事件回调同步当前页面与全局登录用户
   useEffect(() => {
@@ -21,6 +42,8 @@ export function ProfilePage() {
       if (!next) return;
       setUser(next);
       setForm({ nickname: next.nickname || '', faceURL: next.faceURL || '' });
+      setUserNameValue(next.userName || '');
+      setUserNameDraft(next.userName || '');
     });
     return off;
   }, [setUser]);
@@ -29,6 +52,46 @@ export function ProfilePage() {
     setBusy(true); setMsg(''); setError('');
     try { await aimClient.updateProfile(form); setUser({ ...user, ...form }); setMsg('资料已更新'); }
     catch (e) { setError(e instanceof Error ? e.message : '更新失败'); } finally { setBusy(false); }
+  };
+
+  const checkUserNameDraft = async (input: string) => {
+    const value = input.trim();
+    setUserNameDraft(value);
+    setUserNameHint(null);
+    if (!value) return;
+    if (!USERNAME_PATTERN.test(value)) {
+      setUserNameHint({ text: '用户名需 3–32 位，字母开头，只能包含英文字母、数字与下划线', ok: false });
+      return;
+    }
+    try {
+      const result = await aimClient.checkUserName(value);
+      if (result.available) setUserNameHint({ text: '用户名可用', ok: true });
+      else if (result.reason === 'taken') setUserNameHint({ text: '该用户名已被占用', ok: false });
+      else if (result.reason === 'reserved') setUserNameHint({ text: '该用户名为系统保留字', ok: false });
+      else setUserNameHint({ text: '用户名格式不正确', ok: false });
+    } catch (e) {
+      setUserNameHint({ text: e instanceof Error ? e.message : '用户名检查失败', ok: false });
+    }
+  };
+
+  const saveUserName = async (value: string) => {
+    setUserNameBusy(true); setMsg(''); setError('');
+    try {
+      const saved = await aimClient.setUserName(value.trim());
+      setUserNameValue(saved.userName);
+      setUserNameDraft(saved.userName);
+      setUserNameHint(saved.userName ? { text: '用户名已保存', ok: true } : null);
+      setUser({ ...user, userName: saved.userName });
+      setMsg(saved.userName ? `用户名已更新为 @${saved.userName}` : '已清除用户名');
+    } catch (e) {
+      // 失败时服务端不落库，原用户名保持不变
+      setError(e instanceof Error ? e.message : '用户名保存失败');
+      try {
+        const state = await aimClient.getUserName();
+        setUserNameValue(state.userName);
+        setUserNameDraft(state.userName);
+      } catch { /* 忽略回读失败 */ }
+    } finally { setUserNameBusy(false); }
   };
 
   const uploadAvatar = async (file: File) => {
@@ -67,6 +130,35 @@ export function ProfilePage() {
             <TextField label="头像 URL" value={form.faceURL} onChange={(e) => setForm({ ...form, faceURL: e.target.value })} helperText="也可以直接粘贴图片 URL" />
             {msg && <Alert severity="success">{msg}</Alert>}{error && <Alert severity="error">{error}</Alert>}
             <Box><Button variant="contained" onClick={() => void save()} disabled={busy}>{busy ? '保存中...' : '保存资料'}</Button></Box>
+          </Stack>
+        </Stack>
+      </Paper>
+      <Paper elevation={0} sx={{ p: 3, mt: 2, border: '1px solid', borderColor: 'divider' }}>
+        <Typography style={{ fontWeight: 600 }} sx={{ mb: 1 }}>用户名</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {userName ? `当前用户名：@${userName}` : '当前未设置用户名（不影响登录、聊天与好友功能）'}
+        </Typography>
+        <Stack spacing={1.5}>
+          <TextField
+            label="用户名"
+            value={userNameDraft}
+            placeholder="例如 zhangsan"
+            onChange={(e) => void checkUserNameDraft(e.target.value)}
+            error={userNameHint ? !userNameHint.ok : false}
+          />
+          <Typography
+            variant="caption"
+            sx={{ mt: -0.5, color: userNameHint ? (userNameHint.ok ? 'success.main' : 'error.main') : 'text.secondary' }}
+          >
+            {userNameHint?.text ?? '3–32 位，字母开头，只能包含英文字母、数字与下划线；不区分大小写，全局唯一'}
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button variant="contained" onClick={() => void saveUserName(userNameDraft)} disabled={userNameBusy || !userNameDraft.trim()}>
+              {userNameBusy ? '保存中...' : userName ? '修改用户名' : '设置用户名'}
+            </Button>
+            {userName && (
+              <Button color="inherit" onClick={() => void saveUserName('')} disabled={userNameBusy}>清除用户名</Button>
+            )}
           </Stack>
         </Stack>
       </Paper>

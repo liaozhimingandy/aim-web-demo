@@ -485,7 +485,7 @@ function ConversationDetail({ conversation, onPatch, onMarkRead, onClear, onDele
       <Stack spacing={1} sx={{ alignItems: 'center',  mb: 2 }} >
         <Avatar src={avatar} sx={{ width: 64, height: 64, fontSize: 24 }}>{name.slice(0, 1)}</Avatar>
         <Typography style={{ fontWeight: 650 }}>{name}</Typography>
-        <Typography variant="caption" color="text.secondary">{isGroup ? `群号 ${groupID}` : `AIM ID ${otherID}`}</Typography>
+        <Typography variant="caption" color="text.secondary">{isGroup ? `群号 ${groupID}` : `用户 ID ${otherID}`}</Typography>
         {!isGroup && user && <Typography variant="caption" color="text.secondary">昵称：{user.nickname || '(未设置)'}</Typography>}
         {isGroup && group && <Typography variant="caption" color="text.secondary">{group.memberCount || members.length} 名成员 · 群主 {group.ownerUserID}</Typography>}
       </Stack>

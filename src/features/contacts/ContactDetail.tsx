@@ -66,7 +66,7 @@ function SelfDetail({ compact, onBack, onOpenProfile }: { compact?: boolean; onB
           <Avatar src={me.faceURL} sx={{ width: 72, height: 72, fontSize: 26 }}>{me.nickname?.slice(0, 1)}</Avatar>
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="h6" noWrap>{me.nickname || me.userID}</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>AIM ID：{me.userID}</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>用户 ID：{me.userID}</Typography>
           </Box>
         </Stack>
         <Divider sx={{ my: 2.5 }} />
@@ -186,7 +186,7 @@ function FriendDetail({ friendUserID, compact, onBack, onOpenChat, onDeleted }: 
                   {meta.group && <Chip size="small" label={meta.group} sx={{ height: 18, fontSize: 10 }} />}
                 </Stack>
                 <Typography variant="body2" color="text.secondary" noWrap>原始昵称：{friend.friendNickname || '(未设置)'}</Typography>
-                <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>AIM ID：{friend.friendUserID}</Typography>
+                <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>用户 ID：{friend.friendUserID}</Typography>
               </Box>
             </Stack>
             {error && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setError('')}>{error}</Alert>}
