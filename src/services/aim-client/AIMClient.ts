@@ -10,6 +10,7 @@ import { bytesToBase64, decodePush, decodeSendResp, encodeMessageText, encodeWir
 import { conversationPeer } from '../../utils/conversation';
 import { newUUIDv7, normalizeSeq } from '../../utils/message-order';
 import { broadcastLogout, loadStoredSession, removeStoredSession, saveStoredSession } from '../../utils/authSession';
+import { buildGatewayURL, gatewaySubprotocols } from './gateway-url';
 
 interface ApiResponse<T> {
   errCode: number;
@@ -118,17 +119,38 @@ export class AIMClient {
     if (!this.token || !this.currentUser) throw new AIMError('请先登录', 1001);
     this.manualClose = false;
     this.setState(this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting');
-    const gateway = this.options.gatewayURL.replace(/^http/, 'ws').replace(/\/$/, '');
-    const url = `${gateway}?sendID=${encodeURIComponent(this.currentUser.userID)}&token=${encodeURIComponent(this.token)}&platformID=${this.options.platformID}&operationID=${encodeURIComponent(genOperationID())}&isBackground=false&sdkType=js`;
+    try {
+      // WEB-02：token 走 Sec-WebSocket-Protocol，不再出现在 URL query 里。
+      await this.openGatewaySocket(false);
+    } catch (error) {
+      // 兼容窗口：老网关不认子协议、或不回显 aim.v1 时，退回带 query token 的旧握手。
+      // 这是有意的降级路径，只有握手阶段失败才会走，不影响业务消息。
+      await this.openGatewaySocket(true);
+      this.lastError = '';
+      void error;
+    }
+  }
+
+  /** 建立 Gateway 连接。legacyToken=true 时把 token 放回 URL query（兼容老网关）。 */
+  private async openGatewaySocket(legacyToken: boolean): Promise<void> {
+    const url = buildGatewayURL(this.options.gatewayURL, {
+      userID: this.currentUser?.userID ?? '',
+      token: legacyToken ? this.token : undefined,
+      platformID: this.options.platformID ?? PLATFORM_ID,
+      operationID: genOperationID(),
+    });
+    const protocols = legacyToken ? undefined : gatewaySubprotocols(this.token);
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(url);
+      const ws = protocols ? new WebSocket(url, protocols) : new WebSocket(url);
       this.ws = ws;
       ws.binaryType = 'arraybuffer';
+      let opened = false;
       const timeout = window.setTimeout(() => {
         ws.close();
         reject(new AIMError('Gateway 连接超时'));
       }, 12000);
       ws.onopen = () => {
+        opened = true;
         window.clearTimeout(timeout);
         this.reconnectAttempt = 0;
         this.lastError = '';
@@ -143,6 +165,13 @@ export class AIMClient {
       ws.onclose = (event) => {
         window.clearTimeout(timeout);
         this.stopHeartbeat();
+        // 握手阶段就断开（老网关不认子协议 / token 被拒）：立即失败，交给上层决定是否降级重试，
+        // 不要等到 12s 超时，否则降级路径要白等一轮。
+        if (!opened && !this.manualClose) {
+          if (this.ws === ws) this.ws = null;
+          reject(new AIMError(`Gateway 握手失败（${event.code}）`));
+          return;
+        }
         if (!this.manualClose && this.state !== 'idle') {
           this.reconnectAttempt += 1;
           this.reconnectCount += 1;
