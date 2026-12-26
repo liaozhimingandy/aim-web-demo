@@ -1,12 +1,12 @@
 {
   "project": "aim-core-sdk",
-  "version": "main",
-  "git_commit": "2de83a5ce5843a31baef1214e6b8246ccbfe27e5",
+  "version": "sha-62de1a",
+  "git_commit": "62de1a09ac9acf68520147f4e497a7e2903d7e6e",
   "branch": "main",
-  "go_version": "go1.27.5",
-  "build_time": "2026-12-18T04:50:05Z",
+  "go_version": "go1.27.0",
+  "build_time": "2026-12-26T08:16:00Z",
   "platform": "js",
   "architecture": "wasm",
-  "git_dirty": true,
-  "note": "local rebuild with pending revoke-window and unified event dispatcher changes"
+  "git_dirty": false,
+  "note": "wasm rebuilt from main: 账户中心 auth.* 下沉（98 methods）+ 鉴权失败不再踢 IM 会话（79b413b）"
 }

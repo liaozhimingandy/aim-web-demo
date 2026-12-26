@@ -39,11 +39,15 @@ interface AIMWasmFacade {
 }
 
 declare const __AIM_SDK_VERSION__: string;
+declare const __AIM_SDK_BUILD__: string;
 
 const ASSET_BASE = `${(import.meta.env.BASE_URL || '/').replace(/\/+$/, '')}/sdk`;
 // public/sdk/aim-sdk.js 不带内容哈希，会被浏览器/CDN 按静态文件长期缓存。构建时把文件哈希拼到查询串上，
 // 保证 SDK 门面升级后旧缓存自动失效（避免运行到旧版 without onAny 的 AIMWasm）。
 const SDK_ASSET_VERSION = typeof __AIM_SDK_VERSION__ === 'string' && __AIM_SDK_VERSION__ ? __AIM_SDK_VERSION__ : '2';
+// aim.wasm 每次 SDK 发版都会变，用 build-info.json 的版本号做查询串，避免浏览器沿用旧二进制
+// （旧二进制不认识新增的 auth.* 方法，会直接返回 unknown method）。
+const SDK_WASM_VERSION = typeof __AIM_SDK_BUILD__ === 'string' && __AIM_SDK_BUILD__ ? __AIM_SDK_BUILD__ : SDK_ASSET_VERSION;
 
 function facade(): AIMWasmFacade | undefined {
   return (globalThis as unknown as { AIMWasm?: AIMWasmFacade }).AIMWasm;
@@ -127,7 +131,7 @@ export function loadWasmSdk(): Promise<void> {
   if (loadPromise) return loadPromise;
   loadPromise = (async () => {
     const sdk = await ensureFacade();
-    await sdk.load({ assetBase: ASSET_BASE, wasmFile: 'aim.wasm' });
+    await sdk.load({ assetBase: ASSET_BASE, wasmFile: `aim.wasm?v=${encodeURIComponent(SDK_WASM_VERSION)}` });
   })().catch((error) => {
     loadPromise = null;
     throw error;

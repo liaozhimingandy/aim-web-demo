@@ -17,21 +17,40 @@
   var ERROR_CODE = 10001;
   var STORE = 'kv';
 
+  // 表名与 SDK Core SQLite 保持一致：单数、im_ 前缀、向服务端表名靠齐。
   var T = {
-    users: 'local_users',
-    conversations: 'local_conversations',
-    messages: 'local_chat_logs',
-    friends: 'local_friends',
-    groups: 'local_groups',
-    groupMembers: 'local_group_members',
-    blacks: 'local_blacks',
-    unread: 'local_conversation_unread_messages',
-    notifications: 'local_notification_seqs',
-    uploads: 'local_uploads',
-    sending: 'local_sending_messages',
-    userCommands: 'local_user_command',
-    versionSync: 'local_sync_version',
-    appVersions: 'local_app_sdk_version'
+    users: 'im_user',
+    conversations: 'im_conversation',
+    messages: 'im_message',
+    friends: 'im_friend',
+    groups: 'im_group',
+    groupMembers: 'im_group_member',
+    blacks: 'im_blacklist',
+    unread: 'im_conversation_unread_message',
+    notifications: 'im_notification_seq',
+    uploads: 'im_upload',
+    sending: 'im_sending_message',
+    userCommands: 'im_user_command',
+    versionSync: 'im_sync_version',
+    appVersions: 'im_app_sdk_version'
+  };
+
+  // 旧版本写入 IndexedDB 的表前缀；打开数据库时自动迁移到新表名，保留已有浏览器本地数据。
+  var LEGACY_T = {
+    local_users: 'im_user',
+    local_conversations: 'im_conversation',
+    local_chat_logs: 'im_message',
+    local_friends: 'im_friend',
+    local_groups: 'im_group',
+    local_group_members: 'im_group_member',
+    local_blacks: 'im_blacklist',
+    local_conversation_unread_messages: 'im_conversation_unread_message',
+    local_notification_seqs: 'im_notification_seq',
+    local_uploads: 'im_upload',
+    local_sending_messages: 'im_sending_message',
+    local_user_command: 'im_user_command',
+    local_sync_version: 'im_sync_version',
+    local_app_sdk_version: 'im_app_sdk_version'
   };
 
   var state = {
@@ -145,17 +164,15 @@
     });
   }
 
-  // 字段合并：Go 侧更新列时使用 snake_case（如 unread_count / latest_msg），
-  // 本地行保存的是 camelCase，忽略大小写与下划线差异，避免写成两份字段导致未读/预览不更新。
-  function normField(k) { return String(k).replace(/_/g, '').toLowerCase(); }
+  // 大小写不敏感的字段合并（Go 侧更新时用的字段名与存储时的 json tag 一致，但兜底处理差异）
   function mergeRow(row, patch) {
     var p = typeof patch === 'string' ? parse(patch) : patch;
     if (!p || typeof p !== 'object') return row;
     var lower = Object.create(null);
-    Object.keys(row).forEach(function (k) { lower[normField(k)] = k; });
+    Object.keys(row).forEach(function (k) { lower[k.toLowerCase()] = k; });
     Object.keys(p).forEach(function (k) {
       if (k.indexOf('__') === 0) return;
-      var target = lower[normField(k)];
+      var target = lower[k.toLowerCase()];
       if (target) row[target] = p[k];
       else row[k] = p[k];
     });
@@ -214,20 +231,31 @@
     return new Promise(function (resolve) {
       var loaded = Object.create(null);
       try {
-        var tx = db.transaction(STORE, 'readonly');
+        var tx = db.transaction(STORE, 'readwrite');
         var store = tx.objectStore(STORE);
         var cursorReq = store.openCursor();
         cursorReq.onsuccess = function (ev) {
           var cursor = ev.target.result;
-          if (!cursor) { resolve(loaded); return; }
+          if (!cursor) { return; }
           var rec = cursor.value;
           if (rec && rec.t && rec.v) {
-            if (!loaded[rec.t]) loaded[rec.t] = [];
-            loaded[rec.t].push(rec.v);
+            var newT = LEGACY_T[rec.t] || rec.t;
+            if (newT !== rec.t) {
+              // 旧表前缀迁移：写到新表 key 并删除旧记录
+              try {
+                store.put({ k: newT + '|' + keyOfMem(newT, rec.v), t: newT, v: rec.v });
+                cursor.delete();
+              } catch (e) { /* 迁移失败时仍按新表名加载到内存 */ }
+            }
+            if (!loaded[newT]) loaded[newT] = [];
+            loaded[newT].push(rec.v);
           }
           cursor.continue();
         };
         cursorReq.onerror = function () { resolve(loaded); };
+        tx.oncomplete = function () { resolve(loaded); };
+        tx.onerror = function () { resolve(loaded); };
+        tx.onabort = function () { resolve(loaded); };
       } catch (e) { resolve(loaded); }
     });
   }
