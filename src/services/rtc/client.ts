@@ -4,11 +4,7 @@
  */
 import axios from 'axios';
 import { loadEndpoints } from '../aim-client/endpoints';
-
-interface StoredSession {
-  token?: string;
-  user?: { userID?: string };
-}
+import { loadStoredSession } from '../../utils/authSession';
 
 export const CallType = { Audio: 1, Video: 2 } as const;
 export type CallTypeValue = (typeof CallType)[keyof typeof CallType];
@@ -71,11 +67,10 @@ export function deviceID(): string {
 }
 
 function currentToken(): string {
-  const raw = localStorage.getItem('aim.session');
-  if (!raw) throw new RtcError('未登录', 1001);
-  const parsed = JSON.parse(raw) as StoredSession;
-  if (!parsed?.token) throw new RtcError('未登录', 1001);
-  return parsed.token;
+  // WEB-03：登录态统一从 authSession（sessionStorage）读取，不再直接解析 localStorage 明文。
+  const session = loadStoredSession();
+  if (!session?.token) throw new RtcError('未登录', 1001);
+  return session.token;
 }
 
 async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {

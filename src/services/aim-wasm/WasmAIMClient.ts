@@ -6,7 +6,7 @@ import { bytesToBase64, decodeMessageText, encodeMessageText } from '../aim-clie
 import { conversationPeer, directConversationID } from '../../utils/conversation';
 import { loadStoredSession, removeStoredSession, saveStoredSession } from '../../utils/authSession';
 import { NOTICE_LABELS } from '../../utils/messageContent';
-import { compareMessageOrder, newUUIDv7, parseSeq } from '../../utils/message-order';
+import { compareMessageOrder, newUUIDv7, normalizeSeq, parseSeq } from '../../utils/message-order';
 import {
   clearFailedMessage, clearSendFailure, listFailedMessages, listSendFailureIDs, loadSendFailure,
   saveFailedMessage, saveSendFailure,
@@ -27,7 +27,7 @@ type Listener<K extends keyof AIMEventMap> = (payload: AIMEventMap[K]) => void;
 /** sdk_struct.MsgStruct 的 JSON 形态（字段名与 Go 标签严格一致） */
 interface SdkMsg {
   clientMsgID: string; serverMsgID?: string; sendID: string; recvID?: string; groupID?: string;
-  sessionType: number; contentType: number; content?: string; seq?: number; sendTime?: number;
+  sessionType: number; contentType: number; content?: string; seq?: number | string; sendTime?: number;
   createTime?: number; senderNickname?: string; senderFaceUrl?: string; status?: number;
   textElem?: Record<string, unknown>;
   pictureElem?: Record<string, unknown>;
@@ -785,7 +785,7 @@ export class WasmAIMClient {
     };
     await this.request('/user/update_user_info', { userInfo });
     this.currentUser = { ...this.currentUser, ...patch };
-    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    saveStoredSession(this.token, this.currentUser);
   }
 
   async getFriends(): Promise<Friend[]> {
@@ -1076,7 +1076,7 @@ export class WasmAIMClient {
     const finalMsg: SdkMsg = {
       ...sdkMsg,
       serverMsgID: resp.serverMsgID || sdkMsg.serverMsgID,
-      seq: Number(resp.seq) || sdkMsg.seq,
+      seq: normalizeSeq(resp.seq) ?? sdkMsg.seq,
       sendTime: finalSendTime,
       createTime: finalSendTime,
     };
@@ -1174,7 +1174,7 @@ export class WasmAIMClient {
       sessionType: sdkMsg.sessionType,
       contentType: 114,
       content: bytesToBase64(encodeMessageText(quoteJson)),
-      seq: Number(resp.seq) || undefined,
+      seq: normalizeSeq(resp.seq),
       sendTime: Number(resp.sendTime) || sendTime,
       status: 'sent',
     };
@@ -1300,7 +1300,7 @@ export class WasmAIMClient {
     return {
       ...message,
       serverMsgID,
-      seq: resp.seq ? Number(resp.seq) : undefined,
+      seq: normalizeSeq(resp.seq),
       sendTime: finalSendTime,
       status: 'sent',
     };
@@ -1799,7 +1799,7 @@ export class WasmAIMClient {
       sessionType: Number(raw.sessionType ?? 1),
       contentType: Number(raw.contentType ?? 101),
       content: bytesToBase64(encodeMessageText(content)),
-      seq: Number(raw.seq) || undefined,
+      seq: normalizeSeq(raw.seq),
       sendTime: Number(raw.sendTime) || Number(raw.createTime) || Date.now(),
       status: failed ? 'failed' : status,
       error: failed ? (loadSendFailure(raw.clientMsgID ?? '') ?? '发送失败') : undefined,

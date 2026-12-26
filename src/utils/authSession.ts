@@ -2,6 +2,25 @@ import type { AIMUser } from '../types/aim';
 
 export const SESSION_STORAGE_KEY = 'aim.session';
 
+/**
+ * 登录态存放位置（安全整改 WEB-03）：会话 token 不再长期落在 localStorage，
+ * 改用 sessionStorage —— 作用域限定在当前标签页，关闭标签页/浏览器即失效，
+ * 且不再被其它标签页与浏览器重启后的脚本读取，缩小 XSS 拿到持久 token 的窗口。
+ * 代价：新开标签页需要重新登录（刷新当前标签页不受影响）。
+ */
+function sessionStore(): Storage {
+  return typeof sessionStorage !== 'undefined' ? sessionStorage : localStorage;
+}
+
+/** 旧版本把 token 写在 localStorage，首次读取时迁移到 sessionStorage 并删除明文残留。 */
+function migrateLegacySession(): void {
+  if (typeof localStorage === 'undefined') return;
+  const legacy = localStorage.getItem(SESSION_STORAGE_KEY);
+  if (!legacy) return;
+  if (!sessionStore().getItem(SESSION_STORAGE_KEY)) sessionStore().setItem(SESSION_STORAGE_KEY, legacy);
+  localStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
 /** 仅当服务端明确判定登录态失效时返回 true；网络/超时等临时错误必须保留本地会话。 */
 export function isSessionAuthFailure(error: unknown): boolean {
   const e = error as { errCode?: number; code?: number; message?: string } | null | undefined;
@@ -42,16 +61,17 @@ export interface StoredSession {
 
 /** 读取本地登录态；token 已过期时清理并返回 null。损坏数据同样清理。 */
 export function loadStoredSession(now = Date.now()): StoredSession | null {
-  const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+  migrateLegacySession();
+  const raw = sessionStore().getItem(SESSION_STORAGE_KEY);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<StoredSession>;
     if (!parsed.token || !parsed.user?.userID) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
+      sessionStore().removeItem(SESSION_STORAGE_KEY);
       return null;
     }
     if (isTokenExpired(parsed.token, now)) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
+      sessionStore().removeItem(SESSION_STORAGE_KEY);
       return null;
     }
     return {
@@ -61,7 +81,7 @@ export function loadStoredSession(now = Date.now()): StoredSession | null {
       expiresAt: tokenExpiresAt(parsed.token),
     };
   } catch {
-    localStorage.removeItem(SESSION_STORAGE_KEY);
+    sessionStore().removeItem(SESSION_STORAGE_KEY);
     return null;
   }
 }
@@ -73,10 +93,39 @@ export function saveStoredSession(token: string, user: AIMUser): StoredSession {
     savedAt: Date.now(),
     expiresAt: tokenExpiresAt(token),
   };
-  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  sessionStore().setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
   return session;
 }
 
 export function removeStoredSession(): void {
-  localStorage.removeItem(SESSION_STORAGE_KEY);
+  sessionStore().removeItem(SESSION_STORAGE_KEY);
+  if (typeof localStorage !== 'undefined') localStorage.removeItem(SESSION_STORAGE_KEY);
+}
+const LOGOUT_CHANNEL = 'aim.session.logout';
+
+/**
+ * 主动退出登录时通知同源其它标签页（sessionStorage 不会触发 storage 事件，改用 BroadcastChannel）。
+ * 只在用户显式退出时调用；被动失效（token 过期）不会跨标签页扩散，避免误踢其它标签页的独立会话。
+ */
+export function broadcastLogout(): void {
+  try {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(LOGOUT_CHANNEL);
+    channel.postMessage('logout');
+    channel.close();
+  } catch {
+    /* 忽略：不支持或页面正在卸载 */
+  }
+}
+
+/** 订阅其它标签页的退出登录事件，返回取消订阅函数。 */
+export function onLogoutBroadcast(callback: () => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {};
+  const channel = new BroadcastChannel(LOGOUT_CHANNEL);
+  const handler = (event: MessageEvent) => { if (event.data === 'logout') callback(); };
+  channel.addEventListener('message', handler);
+  return () => {
+    channel.removeEventListener('message', handler);
+    channel.close();
+  };
 }

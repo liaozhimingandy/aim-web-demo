@@ -33,19 +33,30 @@ describe('authSession 登录态持久化', () => {
   it('有效会话可跨刷新恢复；过期或损坏会话自动清理', () => {
     const valid = fakeJwt({ exp: Math.floor(Date.now() / 1000) + 3600 });
     saveStoredSession(valid, user);
+    // WEB-03：新写入只落 sessionStorage，localStorage 不再保存明文 token
+    expect(sessionStorage.getItem(SESSION_STORAGE_KEY)).not.toBeNull();
+    expect(localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
     const restored = loadStoredSession();
     expect(restored?.token).toBe(valid);
     expect(restored?.user.userID).toBe('u1');
     expect(restored?.expiresAt).toBeGreaterThan(Date.now());
 
     const expired = fakeJwt({ exp: Math.floor(Date.now() / 1000) - 10 });
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token: expired, user }));
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token: expired, user }));
     expect(loadStoredSession()).toBeNull();
-    expect(localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
 
-    localStorage.setItem(SESSION_STORAGE_KEY, '{broken');
+    sessionStorage.setItem(SESSION_STORAGE_KEY, '{broken');
     expect(loadStoredSession()).toBeNull();
+    expect(sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+  });
+
+  it('旧版本存在 localStorage 的会话在首次读取时迁移到 sessionStorage 并清除明文', () => {
+    const valid = fakeJwt({ exp: Math.floor(Date.now() / 1000) + 3600 });
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token: valid, user }));
+    expect(loadStoredSession()?.token).toBe(valid);
     expect(localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SESSION_STORAGE_KEY)).not.toBeNull();
   });
 
   it('没有 exp 的 token 不做本地过期判断；退出只移除会话', () => {
@@ -53,6 +64,7 @@ describe('authSession 登录态持久化', () => {
     saveStoredSession(noExp, user);
     expect(loadStoredSession()?.token).toBe(noExp);
     removeStoredSession();
+    expect(sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
   });
 

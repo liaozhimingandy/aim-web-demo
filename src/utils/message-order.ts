@@ -48,10 +48,35 @@ export function newLocalPendingMsgID(): string {
 
 /** 解析 seq：服务端可能下发 number 或 string；0/空值代表"尚未分配序列"。 */
 export function parseSeq(value?: number | string | null): number | null {
-  if (value === undefined || value === null || value === '') return null;
-  const n = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return n;
+  const big = parseSeqBig(value);
+  if (big === null) return null;
+  return Number(big);
+}
+
+/**
+ * 把 seq 归一化为"十进制字符串"（保持 int64 精度），0/空值/非数字返回 undefined。
+ * 入参可能是 number（来自 JSON 解析）或 string（proto int64 标准编码），
+ * 统一输出字符串，避免 Web 端在 Number() 转换时把 >2^53 的 seq 舍入。
+ */
+export function normalizeSeq(value?: number | string | null): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const s = typeof value === 'number'
+    ? (Number.isFinite(value) ? String(Math.trunc(value)) : '')
+    : String(value).trim();
+  if (!/^\d+$/.test(s)) return undefined;
+  const trimmed = s.replace(/^0+(?=\d)/, '');
+  return trimmed === '0' ? undefined : trimmed;
+}
+
+/** 解析 seq 为大整数：用于排序/去重，避免 Number() 的精度丢失。0/空值返回 null。 */
+export function parseSeqBig(value?: number | string | null): bigint | null {
+  const s = normalizeSeq(value);
+  if (s === undefined) return null;
+  try {
+    return BigInt(s);
+  } catch {
+    return null;
+  }
 }
 
 type Orderable = { seq?: number | string | null; sendTime?: number | string; clientMsgID?: string; serverMsgID?: string };
@@ -61,10 +86,10 @@ type Orderable = { seq?: number | string | null; sendTime?: number | string; cli
  * 不使用客户端时间戳作为主排序键。
  */
 export function compareMessageOrder(a: Orderable, b: Orderable): number {
-  const sa = parseSeq(a.seq);
-  const sb = parseSeq(b.seq);
+  const sa = parseSeqBig(a.seq);
+  const sb = parseSeqBig(b.seq);
   if (sa !== null && sb !== null) {
-    if (sa !== sb) return sa - sb;
+    if (sa !== sb) return sa < sb ? -1 : 1;
   } else if (sa !== null) {
     return -1;
   } else if (sb !== null) {

@@ -20,6 +20,7 @@ import { conversationPreview } from '../../utils/messagePreview';
 import { directConversationID, groupConversationID } from '../../utils/conversation';
 import { decodeMessageText } from '../../services/aim-client/protocol';
 import { clearAllDrafts } from '../../utils/drafts';
+import { onLogoutBroadcast } from '../../utils/authSession';
 import { soundPlayer } from '../../services/soundPlayer';
 import { isPageBackgrounded, showSystemNotification } from '../../services/systemNotify';
 import { rtcEvents } from '../../services/rtc/events';
@@ -128,20 +129,17 @@ export function AppShell() {
       if (next) stopIncomingRingtone();
     });
 
-    // 多标签页同步：任一标签退出登录清空 aim.session 后，其余标签立即清理运行时状态并回到登录页
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === 'aim.session' && !e.newValue) {
-        aimClient.clearSession();
-        setUser(null);
-        navigate('/login', { replace: true });
-      }
-    };
-    window.addEventListener('storage', onStorage);
+    // 多标签页同步：sessionStorage 不触发 storage 事件，由 BroadcastChannel 广播显式退出登录（WEB-03）
+    const offLogoutBroadcast = onLogoutBroadcast(() => {
+      aimClient.clearSession();
+      setUser(null);
+      navigate('/login', { replace: true });
+    });
     return () => {
       offConn(); offBeat(); offErr(); offKick(); offSessionExpired(); offTotalUnread(); offSelfInfo(); offMessage();
       offIncomingCall(); offIncomingList(); offCallState();
       stopIncomingRingtone();
-      window.removeEventListener('storage', onStorage);
+      offLogoutBroadcast();
     };
   }, [navigate, setConnection, setDiagnostics, refreshUnread, setTotalUnread, setUser, user]);
 

@@ -8,7 +8,8 @@ import type {
 } from '../../types/aim';
 import { bytesToBase64, decodePush, decodeSendResp, encodeMessageText, encodeWireMessage } from './protocol';
 import { conversationPeer } from '../../utils/conversation';
-import { newUUIDv7 } from '../../utils/message-order';
+import { newUUIDv7, normalizeSeq } from '../../utils/message-order';
+import { broadcastLogout, loadStoredSession, removeStoredSession, saveStoredSession } from '../../utils/authSession';
 
 interface ApiResponse<T> {
   errCode: number;
@@ -105,17 +106,11 @@ export class AIMClient {
   }
 
   async initialize(): Promise<void> {
-    const saved = localStorage.getItem('aim.session');
-    if (!saved) return;
-    try {
-      const session = JSON.parse(saved) as { token: string; user: AIMUser };
-      if (session.token && session.user?.userID) {
-        this.token = session.token;
-        this.currentUser = session.user;
-      }
-    } catch {
-      localStorage.removeItem('aim.session');
-    }
+    // WEB-03：token 存在 sessionStorage（按标签页隔离），统一走 authSession 读取并校验过期。
+    const session = loadStoredSession();
+    if (!session) return;
+    this.token = session.token;
+    this.currentUser = session.user;
   }
 
   async connect(): Promise<void> {
@@ -168,7 +163,7 @@ export class AIMClient {
     if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '登录失败', resp.data.errCode);
     this.token = resp.data.data.token;
     this.currentUser = resp.data.data.user;
-    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    saveStoredSession(this.token, this.currentUser);
     await this.connect();
     return this.currentUser;
   }
@@ -180,7 +175,7 @@ export class AIMClient {
     if (resp.data.errCode !== 0 || !resp.data.data?.token) throw new AIMError(resp.data.errMsg || '注册失败', resp.data.errCode);
     this.token = resp.data.data.token;
     this.currentUser = resp.data.data.user;
-    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    saveStoredSession(this.token, this.currentUser);
     await this.connect();
     return this.currentUser;
   }
@@ -219,7 +214,7 @@ export class AIMClient {
       throw new AIMError(tokenLoginErrorMessage(error), 1001);
     }
 
-    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    saveStoredSession(this.token, this.currentUser);
     await this.connect();
     return this.currentUser;
   }
@@ -228,7 +223,7 @@ export class AIMClient {
   clearSession(): void {
     this.token = '';
     this.currentUser = null;
-    localStorage.removeItem('aim.session');
+    removeStoredSession();
     this.setState('disconnected');
   }
 
@@ -239,7 +234,9 @@ export class AIMClient {
     this.ws = null;
     this.token = '';
     this.currentUser = null;
-    localStorage.removeItem('aim.session');
+    removeStoredSession();
+    // WEB-03：sessionStorage 不触发 storage 事件，用 BroadcastChannel 通知其它标签页同步退出。
+    broadcastLogout();
     this.setState('disconnected');
   }
 
@@ -353,7 +350,7 @@ export class AIMClient {
     const userInfo = { userID: this.currentUser.userID, nickname: patch.nickname ?? this.currentUser.nickname, faceURL: patch.faceURL ?? this.currentUser.faceURL };
     await this.request('/user/update_user_info', { userInfo });
     this.currentUser = { ...this.currentUser, ...patch };
-    localStorage.setItem('aim.session', JSON.stringify({ token: this.token, user: this.currentUser }));
+    saveStoredSession(this.token, this.currentUser);
   }
 
   // ---- 公开用户名（user_name）----
@@ -647,7 +644,7 @@ export class AIMClient {
       sendID: String(raw.sendID ?? ''), recvID: String(raw.recvID ?? ''), groupID: String(raw.groupID ?? ''),
       senderNickname: String(raw.senderNickname ?? ''), senderFaceURL: String(raw.senderFaceURL ?? ''),
       sessionType: Number(raw.sessionType ?? 1), contentType: Number(raw.contentType ?? 101),
-      content: bytesToBase64(encodeMessageText(content)), seq: Number(raw.seq ?? 0) || undefined,
+      content: bytesToBase64(encodeMessageText(content)), seq: normalizeSeq(raw.seq as number | string | undefined),
       sendTime: Number(raw.sendTime ?? 0), status: 'received',
     };
   }
@@ -685,7 +682,7 @@ export class AIMClient {
       senderNickname: item.senderNickname, senderFaceURL: item.senderFaceURL,
       sessionType: Number(item.sessionType), contentType: Number(item.contentType),
       content: typeof item.content === 'string' ? item.content : bytesToBase64(item.content),
-      seq: Number(item.seq) || undefined, sendTime: Number(item.sendTime) || Date.now(), status: 'received',
+      seq: normalizeSeq(item.seq), sendTime: Number(item.sendTime) || Date.now(), status: 'received',
     };
   }
 
